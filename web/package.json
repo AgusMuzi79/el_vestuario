@@ -1,0 +1,28 @@
+{
+  "name": "el-vestuario-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "vercel-build": "next build --webpack",
+    "start": "next start",
+    "test:calendario": "npx --yes tsx lib/calendarioImport.check.ts",
+    "test:reset-password": "npx --yes tsx lib/resetPassword.check.ts",
+    "test:accesos": "npx --yes tsx lib/accesosFiltro.check.ts && npx --yes tsx ../supabase/functions/_shared/accesosRango.check.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.106.1",
+    "next": "16.2.6",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

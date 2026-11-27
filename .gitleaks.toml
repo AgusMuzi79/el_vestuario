@@ -1,0 +1,14 @@
+# Gitleaks config for El Vestuario.
+# Uses the default ruleset; only skips generated/vendor folders that are git-ignored
+# (gitleaks --no-git does not read .gitignore).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated and vendored directories"
+paths = [
+  '''(^|/|\\)node_modules(/|\\)''',
+  '''(^|/|\\)\.next(/|\\)''',
+  '''(^|/|\\)\.expo(/|\\)''',
+  '''(^|/|\\)dist(/|\\)''',
+]

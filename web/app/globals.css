@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@source "../components";
+
+/* TODO(pizarra): replace provisional neutral palette with the Pizarra design system tokens.
+   Provisional neutral theme (zinc grays + one blue accent), mirrored from
+   app/constants/theme.ts. Token names are legacy (papel = background,
+   tinta = main text, oro = accent, oro-hondo = accent pressed, gris = muted
+   text, gris-claro = border); they are kept so every existing utility class
+   keeps working, and Pizarra will rename them to semantic names.
+
+   Light/dark: the values in @theme are the dark set and the default (the
+   panel is dark today). The light set lives in the `.light` scope below and
+   overrides the same variables; opt in with class="light" on <html>. */
+@theme {
+  --color-papel: #18181B;
+  --color-tinta: #F4F4F5;
+  --color-oro: #60A5FA;
+  --color-oro-hondo: #3B82F6;
+  --color-dark: #09090B;
+  --color-gris: #A1A1AA;
+  --color-gris-claro: #27272A;
+  --color-rojo: #CC4127;
+  --color-card: #1F1F23;
+  /* AA contrast semantics. Ratios in lib/contraste.check.ts.
+     rojo-texto: error / destructive text.
+     texto-2: secondary text, empty states and "Cargando".
+     borde-control: input and select borders (UI 3:1). */
+  --color-rojo-texto: #E5634A;
+  --color-texto-2: #A1A1AA;
+  --color-borde-control: #71717A;
+
+  /* TODO(pizarra): legacy font token names (playfair/lora map to Barlow and
+     Barlow Semi Condensed); rename to semantic names with Pizarra. */
+  --font-playfair: var(--font-barlow-var);
+  --font-lora: var(--font-barlow-semi-var);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+/* Light set (opt-in, not used yet): same keys as the dark set above. */
+.light {
+  color-scheme: light;
+  --color-papel: #FAFAFA;
+  --color-tinta: #18181B;
+  --color-oro: #2563EB;
+  --color-oro-hondo: #1D4ED8;
+  --color-dark: #F4F4F5;
+  --color-gris: #52525B;
+  --color-gris-claro: #E4E4E7;
+  --color-rojo: #CC4127;
+  --color-card: #FFFFFF;
+  --color-rojo-texto: #B91C1C;
+  --color-texto-2: #52525B;
+  --color-borde-control: #71717A;
+}
+
+body {
+  background: var(--color-papel);
+  color: var(--color-tinta);
+}
+
+/* Visible focus across the panel. Outside any layer on purpose: it beats the
+   utilities' outline-none, which left controls without a visible focus. */
+:focus-visible {
+  outline: 2px solid var(--color-oro);
+  outline-offset: 2px;
+}
