@@ -130,6 +130,19 @@ Decisiones de la Fase 2 (detalle en `odd/tasks/fase-2-limpieza.md`):
 - Se conservan `openspec/` y los módulos tenis y gimnasio como opcionales.
 - La regla `exento` sigue por nombre de categoría en SQL (se resuelve en multi-tenant).
 
+Fase 3: documentación base (este archivo y `docs/`).
+
+Fase 4 (sólo diseño, sin implementar): change OpenSpec `openspec/changes/multi-tenant-base/` con propuesta, diseño, tareas, specs e inventario (73 tablas, 321 políticas, 176 funciones, 21 Edge Functions). Recomendaciones del diseño: tabla `clubs` + `club_id NOT NULL`, `get_club_id()` leyendo `profiles`, una política RESTRICTIVE de aislamiento por tabla, Storage con prefijo `<club_id>/`, `_shared/club-scope.ts` para las Edge Functions (todas usan `service_role`), planes y módulos en `planes` / `club_modulos`, tests de aislamiento con pgTAP.
+
+Decisiones pendientes del usuario (ver `design.md` §5 y §11):
+
+1. Identidad multi-club: (A) una cuenta por club, (B) identidad global + membresías, (C) híbrido. Bloquea las tareas marcadas `[depende de #5]`.
+2. Términos y condiciones por club, de plataforma o ambos.
+3. Protocolos de lesiones como catálogo de plataforma o por club.
+4. Reparto final de roles por plan y catálogo de módulos (incluido el rol `lector`).
+5. Si el autoregistro de socios entra en este change.
+6. URL pública por club: `/c/<slug>` o subdominio.
+
 Documentación:
 
 | Doc | Contenido |
