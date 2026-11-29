@@ -2,7 +2,7 @@
 
 Generado a partir de `inventario.md` §3 (mismo orden). Las 150 SECURITY DEFINER saltan la RLS: cada una tiene una estrategia explícita. Estrategias (detalle en `design.md` §2.5):
 
-- **HR** = helper de rol / identidad: resuelve contra el club activo (`get_club_id()`) y, según la decisión de identidad (`design.md` §5), contra la membresía.
+- **HR** = helper de rol / identidad: resuelve contra el club activo (`get_club_id()`) y lee rol, roles, divisiones, deporte y puesto de la membresía activa (`club_membresias`, identidad B, `design.md` §5).
 - **U** = RPC de usuario: `v_club := get_club_id()` al inicio, error si es NULL; toda lectura/escritura filtra `club_id = v_club` y los ids recibidos se validan contra ese club.
 - **S** = la llama una Edge Function con `service_role` o un cron (`auth.uid()` es NULL): recibe `p_club_id uuid` explícito y obligatorio. Si también la llama un usuario (`auth.uid()` no NULL), `p_club_id` tiene que ser igual a `get_club_id()`.
 - **TG** = función de trigger: copia `club_id` de `NEW` a las filas que inserta o valida que padre e hijo sean del mismo club; los guards además rechazan cambiar `club_id`.
@@ -192,4 +192,22 @@ La asignación U/S sale de la tabla de Edge Functions (`inventario.md` §4) y de
 
 Total: 176 funciones, 150 SECURITY DEFINER (por estrategia: U 90, S 29, HR 13, TG (guard) 6, TG 12).
 
-Funciones nuevas de este cambio: `get_club_id()`, `es_superadmin()`, `club_tiene_modulo(text)`, `club_config_valor(text)`, `impedir_cambio_club_id()` (trigger genérico), `asignar_club_id_desde_padre()` (trigger genérico para tablas hijo) y `crear_club(...)` (onboarding, sólo superadmin).
+Funciones nuevas de este cambio: `get_club_id()`, `ctx()` (club, rol, roles, divisiones, deporte y puesto de la membresía activa en una lectura), `es_superadmin()`, `es_miembro_del_club_activo(uuid)`, `cambiar_club_activo(uuid)`, `mis_clubes()`, `club_tiene_modulo(text)`, `club_config_valor(text)`, `impedir_cambio_club_id()` (trigger genérico), `asignar_club_id_desde_padre()` (trigger genérico para tablas hijo), `guard_membresia_update()` (reemplaza al guard de roles de `profiles`) y `crear_club(...)` (onboarding, sólo superadmin).
+
+## Ajustes por las decisiones del 2026-11-28
+
+La estrategia de la tabla de arriba no cambia; estas funciones cambian además de cuerpo por las decisiones de `design.md` §11:
+
+| Función | Decisión | Ajuste |
+|---|---|---|
+| `get_rol`, `get_deporte_subcomision`, `tiene_acceso_division`, `tiene_acceso_deporte`, `deportes_del_usuario`, `es_gestor_tenis`, `tenis_perfil_gestor`, `get_socio_id` | 1 (identidad B) | leen la membresía activa (`ctx()`) en vez de `profiles`; `get_socio_id` busca `socios` por `(club_id, profile_id)` |
+| `tutor_menores_ids`, `dependientes_menores_13_ids` | 1 | `tutores_menores.club_id = get_club_id()`; el tutor es una persona global con membresía `tutor` en cada club donde tiene menores |
+| `es_canchero`, `tenis_perfil_staff` | 4 (roles base) | sin rol `canchero`: "staff de tenis" = membresía activa con rol `lector` y puesto del módulo `tenis`, más subcomisión/admin como hoy |
+| `tiene_rol_beneficios` | 4 | el rol `beneficios` es extra: devuelve falso en la base; el módulo `beneficios` lo gestiona el `admin` del club |
+| `tenis_checkin`, `gimnasio_procesar_faltas` | 4 | escriben/leen `accesos.puesto_id` (puesto del lector) en vez de `accesos.punto = 'tenis' / 'gimnasio'` |
+| `guard_profile_role_update` | 1 y 4 | los campos de rol salen de `profiles`: el guard pasa a `club_membresias` (`guard_membresia_update`), con los roles base, roles permitidos por módulo y `puesto_id` obligatorio para `lector` |
+| `sync_profile_dni` | 1 | el DNI es de la persona: pasa de copiar `socios.dni` a `profiles.dni` a validar que coincidan |
+| `impedir_borrar_profile_de_socio` | 1 | el perfil global no se borra mientras tenga socio en algún club |
+| `buscar_socios_por_nombre`, `tenis_nombre_perfil`, `tenis_nombre_socio`, `asignar_division_por_servicio`, `reclamar_recordatorios_eventos`, `resumen_cobranzas_eventos`, `evento_financiero_toca_mis_divisiones`, `evento_financiero_visible_subcomision`, `tenis_buscar_jugadores`, `tenis_avisos_gestores_tg_cancelada` | 1 | leen `profiles` (global): el rol/divisiones/deporte se toman de `club_membresias` del club que procesan |
+| ninguna | 3 (lesiones) | ninguna de las 176 funciones lee o escribe `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas` ni `grtp_etapas` (columnas "Lee"/"Escribe" de `inventario.md` §3): no hay funciones con acción "fuera de alcance (módulo lesiones no incluido todavía)". Los triggers `lesiones_updated_at` y `protocolos_updated_at` (`set_updated_at`) no cambian. |
+| ninguna | 2 (términos de plataforma) | ninguna función toca `terminos_versiones` ni `terminos_aceptaciones` |

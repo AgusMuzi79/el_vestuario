@@ -11,27 +11,30 @@
 2. `get_club_id()` y reescritura de todas las políticas RLS (con tests de aislamiento)
 3. Edge Functions con `service_role`: filtro manual por club
 4. Planes y módulos (`club_modulos`)
-5. Socio de más de un club — **Decisión pendiente del usuario**
-6. Super-admin y onboarding de un club nuevo
+5. Identidad multi-club — **Decisión: B** (identidad global + membresías)
+6. Super-admin, onboarding de un club nuevo y URL por club
 7. Qué pasa de `CLUB_CONFIG`, feature flags y SQL hardcodeado a configuración por club
 8. Estrategia de migración
 9. Hallazgos de seguridad existentes
 10. No objetivos
-11. Preguntas abiertas
+11. Decisiones tomadas (2026-11-28) y preguntas abiertas
 
 ## 0. Decisiones en una tabla
 
 | Tema | Recomendación | Alternativa descartada (motivo) |
 |---|---|---|
-| Columna de tenant | `club_id uuid NOT NULL` en 65 tablas (35 raíz + 30 hijo), FK a `clubs` | Derivar por JOIN (políticas lentas y frágiles; las 20 tablas sin políticas no tendrían dónde filtrar) |
+| Columna de tenant | `club_id uuid NOT NULL` en 60 tablas (32 raíz + 28 hijo), FK a `clubs` | Derivar por JOIN (políticas lentas y frágiles; las 20 tablas sin políticas no tendrían dónde filtrar) |
 | Integridad entre tablas | FK compuestas `(club_id, padre_id) → padre(club_id, id)` | Sólo trigger (no lo garantiza Postgres; un DEFINER podría cruzar clubes) |
 | Aislamiento RLS | Una política **RESTRICTIVE** por tabla (`<tabla>_aislamiento_club`) + helpers club-aware | Editar cada una de las 321 políticas (más superficie, fácil olvidarlo en una política nueva) |
-| `get_club_id()` | Lookup en `profiles` (o membresía activa) envuelto en `(select …)` | Claim en el JWT (más rápido pero se desactualiza hasta refrescar el token, §2.2) |
+| `get_club_id()` | Club activo **por sesión** (`sesiones_club` por `session_id` del JWT) validado contra una membresía activa en cada sentencia, envuelto en `(select …)` (§2.2) | Claim en el JWT (se desactualiza hasta refrescar el token); `profiles.club_activo_id` (un club por cuenta: dos dispositivos se pisan); header por request (no llega a Realtime ni a Storage) |
 | Funciones DEFINER | Estrategia por función (Anexo B): `get_club_id()` en RPC de usuario, `p_club_id` obligatorio en las de cron/`service_role` | Pasarlas a INVOKER (cambia semántica de 150 funciones, muchas existen justamente para saltar RLS) |
 | Edge Functions | `_shared/club-scope.ts` con `resolveClub*` + cliente `scoped()` + chequeo estático en CI | Confiar en revisión manual |
 | Storage | Mismos 8 buckets, prefijo `<club_id>/` y restrictiva por prefijo | Un bucket por club (alta de club más pesada, políticas duplicadas) |
 | Planes | `planes` / `modulos` / `plan_modulos` / `club_modulos` + `club_tiene_modulo()` en RLS y funciones | Flags en `clubs.config` (no hay forma de exigirlos en la base) |
-| Identidad multi-club | **Decisión pendiente** (A / B / C, §5) | — |
+| Identidad multi-club | **B**: persona global (`profiles` sin `club_id`) + `club_membresias`; cambio de club sin re-login (§5) | A: una cuenta por club (mail real en una sola cuenta, re-login para cambiar); C: híbrido (dos tablas de identidad para el mismo resultado) |
+| Roles | Sólo roles base + `lector` único atado a un puesto (`puestos_acceso`) (§4.5) | Un rol por punto de acceso (`porteria`, `canchero`, `pileta`, `buffet`): no escala por club |
+| Términos y condiciones | Sólo de plataforma (`terminos_versiones` sin `club_id`) | Por club (cada club redacta y versiona; más superficie sin pedido del producto) |
+| URL por club | `elvestuario.com/c/<slug>/…`; dominio propio = extra pago (`club_dominios`) (§6.5) | Subdominio por club (DNS/certificados por club sin necesidad) |
 | Tests de aislamiento | pgTAP con `supabase test db` | Reescribir los scripts psql (posible, pero sin el stack real) |
 | Migración | Una migración nueva sobre el baseline (no hay datos productivos) con club por defecto | Expand → backfill → contract en varios deploys (innecesario hoy, §8) |
 
@@ -49,7 +52,10 @@
 | `club_contadores` | `(club_id, clave)` PK, `valor bigint` | Reemplaza la secuencia global `socios_numero_seq` (`clave = 'numero_socio'`). |
 | `planes`, `modulos`, `plan_modulos`, `club_modulos` | ver §4 | |
 | `plataforma_admins` | `user_id PK/FK auth.users` | Super-admin (§6). |
-| Según decisión §5 | `club_membresias` (alternativas B y C) | No se crea hasta decidir. |
+| `club_membresias` | `id`, `user_id` (FK `profiles`), `club_id`, `rol` (vista activa en ese club), `roles text[]`, `divisiones uuid[]`, `deporte`, `puesto_id` (FK compuesta a `puestos_acceso`, obligatorio si `roles` incluye `lector`), `activa bool`, `desde`, `hasta`, `created_at`; UNIQUE `(user_id, club_id)` | Identidad B (§5): lo que hoy es por persona en `profiles` y en realidad es por club. |
+| `sesiones_club` | `session_id uuid PK` (claim `session_id` del JWT), `user_id`, `club_id`, `updated_at` | Club activo de cada sesión (dispositivo/navegador) (§2.2). Sin políticas: la escriben `cambiar_club_activo()` y el login. |
+| `puestos_acceso` | `id`, `club_id`, `nombre`, `modo` (`autoservicio` = cámara frontal / `atendido` = cámara trasera), `servicio_requerido_id` (nullable, FK compuesta a `servicios_opcionales`), `modulo` (nullable: `tenis`, `gimnasio`), `activo` | Puntos de control del rol `lector` (§4.5). |
+| `club_dominios` | `dominio text PK` (minúsculas), `club_id`, `principal bool`, `verificado_at`, `created_at` | Extra pago **Dominio propio** (§6.5). Sólo super-admin. |
 
 ```sql
 -- ilustrativo
@@ -66,9 +72,9 @@ create table public.clubs (
 );
 ```
 
-RLS de las tablas nuevas: `clubs`, `club_parametros`, `club_branding`, `club_deportes`, `club_modulos` se leen sólo para el club propio (`id = get_club_id()` / `club_id = get_club_id()`); se escriben sólo por super-admin (vía Edge Function de plataforma, §6) o, para `club_branding` y parte de `config`, por `admin` del club. `planes`, `modulos`, `plan_modulos`, `deportes` son de lectura para `authenticated`. `club_contadores` y `plataforma_admins` no tienen políticas (sólo DEFINER).
+RLS de las tablas nuevas: `clubs`, `club_parametros`, `club_branding`, `club_deportes`, `club_modulos`, `puestos_acceso` se leen sólo para el club propio (`id = get_club_id()` / `club_id = get_club_id()`); se escriben sólo por super-admin (vía Edge Function de plataforma, §6) o, para `club_branding` y parte de `config`, por `admin` del club. `planes`, `modulos`, `plan_modulos`, `deportes` son de lectura para `authenticated`. `club_contadores`, `sesiones_club`, `club_dominios` y `plataforma_admins` no tienen políticas (sólo DEFINER; el proxy de la web resuelve dominios con una RPC). `club_membresias` lleva la restrictiva de club como cualquier tabla con `club_id` (el staff ve y edita sólo las membresías de su club, con el guard de roles de §4.5); la persona ve **todas** sus membresías sólo a través de `mis_clubes()` (DEFINER), que devuelve club, nombre, logo y roles, para el selector de club.
 
-Lectura pública mínima: los flujos sin sesión (`tenis-invitados`, `registro-tutor`, `login-dni`, auto-registro) necesitan resolver `slug → club` y mostrar nombre/logo. Se expone con una RPC DEFINER `club_publico(p_slug)` que devuelve sólo `id, slug, nombre, nombre_corto, branding`, nunca `config`.
+Lectura pública mínima: los flujos sin sesión con URL de club (`tenis-invitados`, `registro-tutor`, la página de entrada `/c/<slug>`) necesitan resolver `slug → club` y mostrar nombre/logo. Se expone con una RPC DEFINER `club_publico(p_slug)` que devuelve sólo `id, slug, nombre, nombre_corto, branding`, nunca `config`.
 
 ### 1.2 Clasificación de las 73 tablas
 
@@ -76,14 +82,18 @@ Sale de `inventario.md` §1. Regla: **raíz** = `club_id NOT NULL DEFAULT get_cl
 
 | Clase | Tablas |
 |---|---|
-| Raíz (35) | `accesos`, `beneficios`, `categorias_socio`, `division_automatica_config`, `divisiones`, `eventos`, `eventos_financieros`, `fechas_debito_automatico`, `gimnasio_config`, `gimnasio_franjas`, `gimnasio_franjas_excepciones`, `importaciones_deuda`, `importaciones_servicios`, `importaciones_socios`, `jugadores`, `noticias`, `notificaciones`, `profiles` (depende de §5), `protocolos`, `reconciliaciones_socios`, `recordatorio_eventos_envios`, `recordatorios_deuda_envios`, `servicios_opcionales`, `socios`, `solicitudes_baja`, `tenis_bloques`, `tenis_canchas`, `tenis_config`, `tenis_horarios`, `tenis_infracciones`, `tenis_invitados`, `tenis_novedades`, `tenis_reservas`, `tenis_suspensiones`, `terminos_versiones` |
-| Hijo, copia del padre (30) | `asistencias`, `categorias_socio_historial`, `cobranzas`, `comprobantes_deuda`, `cuotas`, `documentos_fichaje`, `egresos_evento`, `equipos`, `eventos_financieros_divisiones`, `fichajes`, `gimnasio_faltas_eventos`, `gimnasio_reservas`, `gimnasio_turnos_fijos`, `items_pedido`, `lesiones`, `mesa_jugadores`, `mesas_de_partido`, `notificaciones_destinatarios`, `pagos_socios`, `pedidos`, `resultados`, `socio_servicios`, `tenis_avisos_gestores`, `tenis_avisos_jugadores`, `tenis_cobros_ajustes`, `tenis_reserva_jugadores`, `tenis_reservas_historial`, `terminos_aceptaciones`, `tutor_verificaciones`, `tutores_menores` |
-| Derivada por FK, sin columna (2) | `push_tokens` (por usuario/dispositivo; `token` único global), `socios_secrets` (PK `socio_id`; sólo la tocan DEFINER/`service_role` que ya resuelven el socio dentro del club) |
-| Plataforma, sin club (6) | `grtp_etapas`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas` (contenido estándar; si un club necesita editarlos pasan a por-club en otro cambio), `recupero_intentos`, `tenis_invitados_intentos` (rate limits por clave HMAC/IP) |
+| Raíz (32) | `accesos`, `beneficios`, `categorias_socio`, `division_automatica_config`, `divisiones`, `eventos`, `eventos_financieros`, `fechas_debito_automatico`, `gimnasio_config`, `gimnasio_franjas`, `gimnasio_franjas_excepciones`, `importaciones_deuda`, `importaciones_servicios`, `importaciones_socios`, `jugadores`, `noticias`, `notificaciones`, `reconciliaciones_socios`, `recordatorio_eventos_envios`, `recordatorios_deuda_envios`, `servicios_opcionales`, `socios`, `solicitudes_baja`, `tenis_bloques`, `tenis_canchas`, `tenis_config`, `tenis_horarios`, `tenis_infracciones`, `tenis_invitados`, `tenis_novedades`, `tenis_reservas`, `tenis_suspensiones` |
+| Hijo, copia del padre (28) | `asistencias`, `categorias_socio_historial`, `cobranzas`, `comprobantes_deuda`, `cuotas`, `documentos_fichaje`, `egresos_evento`, `equipos`, `eventos_financieros_divisiones`, `fichajes`, `gimnasio_faltas_eventos`, `gimnasio_reservas`, `gimnasio_turnos_fijos`, `items_pedido`, `mesa_jugadores`, `mesas_de_partido`, `notificaciones_destinatarios`, `pagos_socios`, `pedidos`, `resultados`, `socio_servicios`, `tenis_avisos_gestores`, `tenis_avisos_jugadores`, `tenis_cobros_ajustes`, `tenis_reserva_jugadores`, `tenis_reservas_historial`, `tutor_verificaciones`, `tutores_menores` |
+| Global por persona, sin columna (3) | `profiles` (identidad B, §5), `push_tokens` (por persona/dispositivo; `token` único global; cada push lleva `club_id`), `terminos_aceptaciones` (aceptación de los T&C de plataforma por persona) |
+| Derivada por FK, sin columna (1) | `socios_secrets` (PK `socio_id`; sólo la tocan DEFINER/`service_role` que ya resuelven el socio dentro del club) |
+| Plataforma, sin club (3) | `terminos_versiones` (T&C de El Vestuario, decisión 2), `recupero_intentos`, `tenis_invitados_intentos` (rate limits por clave HMAC/IP) |
+| **Fuera de alcance**: módulo lesiones (6) | `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas` (decisión 3). Quedan como están, sin `club_id`; cerradas por la restrictiva de módulo (§4.3) con `modulos.disponible = false` para `lesiones`, de modo que no se filtren entre clubes. Habilitar el módulo exige otro cambio que las clasifique (por club o catálogo de plataforma). |
 
-`terminos_versiones`: se propone **por club** (reglamento propio) con una versión de plataforma aparte para los T&C del producto en `legales/plataforma/…`; si se prefiere sólo T&C de plataforma, pasa a la clase "plataforma" y sus dos unicidades quedan globales (pregunta abierta §11).
+**Términos y condiciones (decisión 2): sólo de plataforma.** Hay un único T&C de El Vestuario: `terminos_versiones` queda sin `club_id` (clase plataforma), sus dos unicidades siguen globales, el PDF vive en `legales/plataforma/…` y sólo el super-admin publica versiones. `terminos_aceptaciones` es por persona: quien acepta una versión la tiene aceptada en todos sus clubes; una versión nueva pide aceptar de nuevo una sola vez. Un reglamento propio del club no es parte de este cambio (puede publicarse como noticia o documento).
 
-Tablas hijo con dos padres posibles (`gimnasio_reservas`: `socio_id`/`franja_id`; `lesiones`: `jugador_id`/`division_id`; `tenis_infracciones`, `tenis_suspensiones`: `socio_id`/`invitado_id`): el trigger copia del primero no nulo y la FK compuesta se declara contra cada padre, de modo que los dos tienen que ser del mismo club.
+Total: 32 + 28 + 3 + 1 + 3 + 6 = 73 tablas del baseline; con `club_id` quedan 60.
+
+Tablas hijo con dos padres posibles (`gimnasio_reservas`: `socio_id`/`franja_id`; `tenis_infracciones`, `tenis_suspensiones`: `socio_id`/`invitado_id`): el trigger copia del primero no nulo y la FK compuesta se declara contra cada padre, de modo que los dos tienen que ser del mismo club.
 
 ```sql
 -- ilustrativo: hijo con FK compuesta
@@ -96,13 +106,13 @@ create trigger equipos_club_id before insert on public.equipos
   for each row execute function public.asignar_club_id_desde_padre('divisiones', 'division_id');
 ```
 
-Las FK compuestas también se aplican entre tablas raíz que se referencian (`jugadores.division_id`, `eventos.division_id`, `noticias.division_id`, `socios.categoria_id`, `socios.cabecera_id`, `tenis_reservas.cancha_id`, `tenis_bloques.cancha_id`, `gimnasio_franjas_excepciones.franja_id`, `eventos_financieros.division_id`): así ninguna función, aunque sea DEFINER, puede guardar una referencia a una fila de otro club. Las FK a `profiles` (`creado_por`, `autor_id`, `subido_por`, …) quedan simples si `profiles` es global (alternativa B); con A o C también pueden ser compuestas.
+Las FK compuestas también se aplican entre tablas raíz que se referencian (`jugadores.division_id`, `eventos.division_id`, `noticias.division_id`, `socios.categoria_id`, `socios.cabecera_id`, `tenis_reservas.cancha_id`, `tenis_bloques.cancha_id`, `gimnasio_franjas_excepciones.franja_id`, `eventos_financieros.division_id`): así ninguna función, aunque sea DEFINER, puede guardar una referencia a una fila de otro club. Las FK a `profiles` (`creado_por`, `autor_id`, `subido_por`, …) quedan simples porque `profiles` es global (identidad B); que esa persona sea miembro del club no lo garantiza la FK: lo validan las funciones que escriben esas columnas con `auth.uid()` (siempre miembro del club activo).
 
 ### 1.3 Índices
 
 - Toda columna `club_id` lleva índice (o es la primera columna de un índice compuesto o unicidad que ya la cubre).
 - Las unicidades `(club_id, id)` que exigen las FK compuestas sirven también de índice para los JOIN de las políticas.
-- Compuestos donde las consultas filtran por club y por otra columna (columnas verificadas en el baseline): `socios (club_id, numero_socio)` y `(club_id, dni)` (son las unicidades nuevas), `eventos (club_id, fecha)`, `noticias (club_id, created_at desc)`, `accesos (club_id, creado_en desc)`, `cuotas (club_id, periodo)`, `jugadores (club_id, division_id)`, `divisiones (club_id, deporte)`, `notificaciones (club_id, created_at desc)`, `tenis_reservas (club_id, inicio)`, `gimnasio_reservas (club_id, fecha)`, `profiles (club_id)`.
+- Compuestos donde las consultas filtran por club y por otra columna (columnas verificadas en el baseline): `socios (club_id, numero_socio)` y `(club_id, dni)` (son las unicidades nuevas), `eventos (club_id, fecha)`, `noticias (club_id, created_at desc)`, `accesos (club_id, creado_en desc)`, `cuotas (club_id, periodo)`, `jugadores (club_id, division_id)`, `divisiones (club_id, deporte)`, `notificaciones (club_id, created_at desc)`, `tenis_reservas (club_id, inicio)`, `gimnasio_reservas (club_id, fecha)`, `club_membresias (user_id, club_id)` (unicidad) y `(club_id)`, `accesos (club_id, puesto_id, creado_en desc)`.
 - El resto de índices compuestos se decide con `EXPLAIN` de las consultas reales de app/web en la base local con dos clubes sembrados (tarea 2.6), no a priori.
 
 ### 1.4 Unicidades (de `inventario.md` §1.2)
@@ -119,50 +129,70 @@ Las FK compuestas también se aplican entre tablas raíz que se referencian (`ju
 | `socios_numero_socio_key (numero_socio)` | `(club_id, numero_socio)` + default desde `club_contadores` | segura |
 | `tenis_canchas_nombre_key (nombre)` | `(club_id, nombre)` | segura |
 | `tenis_invitados_dni_key (dni)` | `(club_id, dni)` | segura |
-| `profiles_dni_unique (dni) WHERE dni IS NOT NULL` | A: `(club_id, dni)`; B: global (persona); C: global | **depende de §5** |
-| `socios_profile_id_key (profile_id)` | A: sin cambio; B/C: `(club_id, profile_id)` | **depende de §5** |
-| `solicitudes_baja_una_pendiente_por_perfil (profile_id) WHERE …` | A: sin cambio; B/C: `(club_id, profile_id) WHERE …` | **depende de §5** |
-| `grtp_etapas_numero_key (numero)` | global (catálogo de plataforma) | depende de §1.2 (se propone global) |
-| `terminos_versiones_una_activa (activo) WHERE activo` | `(club_id) WHERE activo` | depende de términos por club |
-| `terminos_versiones_version_key (version)` | `(club_id, version)` | depende de términos por club |
+| `profiles_dni_unique (dni) WHERE dni IS NOT NULL` | sin cambio: **global** (el DNI identifica a la persona) | decidido (B) |
+| `socios_profile_id_key (profile_id)` | `(club_id, profile_id)`: una persona es a lo sumo un socio por club | decidido (B) |
+| `solicitudes_baja_una_pendiente_por_perfil (profile_id) WHERE …` | `(club_id, profile_id) WHERE …`: una baja pendiente por persona y club | decidido (B) |
+| nueva `club_membresias_user_club_key` | `(user_id, club_id)`: una membresía por persona y club | decidido (B) |
+| `grtp_etapas_numero_key (numero)` | sin cambio | fuera de alcance (lesiones) |
+| `terminos_versiones_una_activa (activo) WHERE activo` | sin cambio (global) | decidido (T&C de plataforma) |
+| `terminos_versiones_version_key (version)` | sin cambio (global) | decidido (T&C de plataforma) |
 | `accesos_id_cola_uq`, `pagos_socios_mp_payment_id_key`, `push_tokens_token_key`, `tenis_reservas_token_uq` | sin cambio (globales a propósito) | — |
 
 PK de los singleton (`inventario.md` §1.1): `gimnasio_config`, `division_automatica_config`, `tenis_config` pasan a PK `club_id` (se quitan `id` y su CHECK); `tenis_horarios` a PK `(club_id, dia_semana)`. Las funciones que hoy leen "la" fila (`gimnasio_*` con "gimnasio_config no tiene fila (id = 1)", `_division_automatica_activa`, `tenis_config_json`, `_shared/tenisNotificar.ts` con `maybeSingle()`) pasan a leer `where club_id = v_club`. El alta de club crea esas filas (§6).
 
-CHECK con valores de dominio (`inventario.md` §1.2, último párrafo): `divisiones_deporte_check` y `profiles_deporte_check` pasan a FK a `deportes(codigo)` + validación de que el deporte está en `club_deportes` del club (trigger). El resto (`divisiones.categoria/rama/linea`, roles, `mesa_jugadores.rol_en_mesa`, `eventos_financieros.tipo`, `pagos_socios.forma_pago`, `beneficios.rubro`, `comprobantes_deuda.concepto`) queda como dominio de plataforma en este cambio.
+CHECK con valores de dominio (`inventario.md` §1.2, último párrafo): `divisiones_deporte_check` y `profiles_deporte_check` (que pasa a `club_membresias.deporte`) pasan a FK a `deportes(codigo)` + validación de que el deporte está en `club_deportes` del club (trigger). `profiles_rol_check` / `profiles_roles_check` pasan a `club_membresias` con los roles base (§4.5). El resto (`divisiones.categoria/rama/linea`, `mesa_jugadores.rol_en_mesa`, `eventos_financieros.tipo`, `pagos_socios.forma_pago`, `beneficios.rubro`, `comprobantes_deuda.concepto`) queda como dominio de plataforma en este cambio.
 
 ## 2. `get_club_id()` y reescritura de todas las políticas RLS
 
 ### 2.1 El helper
 
+Con la identidad B (§5) el club del llamador es **el club activo de su sesión**, siempre que tenga una membresía activa en ese club y que el club esté activo:
+
 ```sql
--- ilustrativo (alternativas A y C: el club está en profiles)
+-- ilustrativo
 create function public.get_club_id() returns uuid
 language sql stable security definer set search_path = public as $$
-  select p.club_id from public.profiles p where p.id = auth.uid()
+  select s.club_id
+    from public.sesiones_club s
+    join public.club_membresias m on m.user_id = s.user_id and m.club_id = s.club_id and m.activa
+    join public.clubs c on c.id = s.club_id and c.activo
+   where s.session_id = (auth.jwt() ->> 'session_id')::uuid
+     and s.user_id = auth.uid()
 $$;
 
--- ilustrativo (alternativa B: club activo de la sesión + membresía vigente)
---   select m.club_id from public.club_membresias m
---    where m.user_id = auth.uid() and m.activa
---      and m.club_id = public.club_activo_de_sesion();
+-- ilustrativo: una sola lectura para todo el contexto de la membresía activa
+create function public.ctx() returns table (club_id uuid, rol text, roles text[],
+                                            divisiones uuid[], deporte text, puesto_id uuid)
+language sql stable security definer set search_path = public as $$
+  select m.club_id, m.rol, m.roles, m.divisiones, m.deporte, m.puesto_id
+    from public.club_membresias m
+   where m.user_id = auth.uid() and m.activa and m.club_id = public.get_club_id()
+$$;
+-- get_rol() = (select rol from ctx()); los helpers de §2.4 leen ctx() del mismo modo.
 ```
 
-Contrato común a todas las alternativas: devuelve el club del llamador o NULL; NULL nunca matchea ninguna fila (`club_id = NULL` es NULL ⇒ falso), así que un usuario sin club no ve nada. `service_role` y cron tienen `auth.uid()` NULL ⇒ `get_club_id()` NULL ⇒ las funciones que ellos llaman reciben el club por parámetro (§2.5).
+Contrato: devuelve el club del llamador o NULL; NULL nunca matchea ninguna fila (`club_id = NULL` es NULL ⇒ falso), así que un usuario sin club activo, sin membresía vigente o de un club desactivado no ve nada. `service_role` y cron tienen `auth.uid()` NULL ⇒ `get_club_id()` NULL ⇒ las funciones que ellos llaman reciben el club por parámetro (§2.5).
 
-### 2.2 JWT custom claim vs lookup en `profiles`
+Cambio de club: RPC `cambiar_club_activo(p_club_id)` (DEFINER) exige una membresía activa en `p_club_id`, hace upsert de `sesiones_club` para el `session_id` del JWT y guarda `profiles.ultimo_club_id` (sólo como valor por defecto de la próxima sesión). Al iniciar sesión, la app o la web llaman a `cambiar_club_activo` con el último club usado si sigue vigente, con el único club si hay uno, o con el elegido en el selector (§5.3). Las filas de `sesiones_club` de sesiones vencidas se borran con un job de limpieza (o FK a `auth.sessions` con `ON DELETE CASCADE`, a confirmar al implementar).
 
-`get_rol()` ya está en 277 políticas y hace un lookup en `profiles` por `auth.uid()`; el baseline ya lo envuelve como `( SELECT get_rol() )` en la mayoría de las políticas (Postgres lo evalúa como initPlan, una vez por sentencia y no por fila). `get_club_id()` agrega un lookup del mismo tipo (PK de `profiles`).
+### 2.2 Fuente del club activo: por sesión, validada en cada sentencia
 
-| Criterio | Lookup en `profiles` / membresía | Claim en el JWT (Custom Access Token Hook) |
-|---|---|---|
-| Costo por sentencia | 1 lectura por PK por helper (initPlan); en la práctica, página en caché | 0 lecturas (`auth.jwt() ->> 'club_id'`) |
-| Revocación / cambio de club | inmediata | hasta que el token se refresque (por defecto 1 h) o se fuerce `refreshSession()` |
-| Cambio de club activo (alternativa B) | escribir la sesión activa y listo | requiere refrescar el token tras el cambio; si no, el cliente sigue en el club viejo |
-| Superficie | ninguna nueva | un hook más en Auth; si falla, el login falla |
-| Consistencia con `get_rol()` | igual mecanismo | distinto mecanismo que el rol, salvo que el rol también vaya al claim |
+Se evaluaron cuatro fuentes para "el club activo". El criterio que manda es el de siempre en este diseño: **revocación inmediata** (quitar una membresía o desactivar un club corta el acceso en la sentencia siguiente, sin esperar a que venza un token).
 
-**Recomendación**: lookup, envuelto siempre en `(select get_club_id())`. El costo es del mismo orden que el de `get_rol()`, que ya se paga. Se mantiene la firma `get_club_id()` para poder pasar a claim después sin tocar políticas, y en ese caso se valida igual la membresía (el claim sólo elige el club; no se confía en él para la autorización). Optimización opcional, compatible con ambas: un único helper `ctx()` que devuelva `(club_id, rol)` en una sola lectura y que `get_rol()`/`get_club_id()` lean de él.
+| Criterio | (1) `profiles.club_activo_id` + membresía | (2) Claim en el JWT (Custom Access Token Hook) | (3) Header por request (`x-club-id`) | (4) **`sesiones_club` por `session_id` + membresía (recomendada)** |
+|---|---|---|---|---|
+| Costo por sentencia | 2 lecturas por PK (initPlan) | 0 lecturas para elegir el club; la membresía igual hay que leerla para revocar | 1–2 lecturas | 2–3 lecturas por PK (initPlan), del orden de lo que ya paga `get_rol()` |
+| Revocación de membresía | inmediata | sólo si además se valida la membresía; si no, hasta 1 h | inmediata | inmediata |
+| Cambio de club | inmediato | hay que refrescar el token y reconectar | inmediato | inmediato (sin refrescar token) |
+| **Dos dispositivos con clubes distintos** | **se pisan**: cambiar en el teléfono cambia la web; peor, un insert con `DEFAULT get_club_id()` en la web cae en el otro club | cada sesión tiene su token: no se pisan | no se pisan | cada sesión (dispositivo/navegador) tiene su fila: no se pisan |
+| Realtime y Storage | funcionan | funcionan | **no**: Realtime y Storage evalúan la RLS con los claims del JWT, no con los headers del cliente | funcionan (usan `session_id` del JWT, que llega a PostgREST, Realtime y Storage) |
+| Superficie nueva | ninguna | un hook en Auth (si falla, falla el login) | cada llamada del cliente y de las Edge Functions tiene que mandar el header | una tabla y una RPC; limpieza de sesiones vencidas |
+
+**Recomendación: (4).** Es la única que combina revocación inmediata (la membresía se valida en cada sentencia), cambio de club sin re-login ni refresco de token, y aislamiento entre dispositivos. Tradeoffs aceptados: una lectura más por sentencia que el lookup simple (mitigada con `(select …)` e índices por PK), depender del claim `session_id` de los tokens de Supabase Auth (verificarlo en la tarea 2.3) y limpiar filas de sesiones vencidas. Al cambiar de club el cliente re-suscribe sus canales de Realtime y recarga módulos y cachés.
+
+Dos pestañas del mismo navegador comparten sesión y, por lo tanto, club activo. La web lo resuelve con la URL: cada página está bajo `/c/<slug>/…` (§6.5), el layout compara el club de la URL con `get_club_id()` y, si difiere y la persona es miembro, cambia el club activo antes de renderizar; las Server Actions vuelven a comparar antes de escribir y, si otra pestaña cambió el club, rechazan con "cambiaste de club en otra pestaña" en vez de escribir en el club equivocado.
+
+La firma `get_club_id()` no cambia aunque algún día se pase a un claim: las políticas no se tocan, y la membresía se sigue validando igual (el claim sólo elegiría el club, nunca autoriza).
 
 ### 2.3 Patrón de reescritura: una RESTRICTIVE por tabla
 
@@ -178,32 +208,37 @@ create policy socios_aislamiento_club on public.socios
 
 | Opción | A favor | En contra |
 |---|---|---|
-| **RESTRICTIVE por tabla (recomendada)** | 65 políticas nuevas en vez de 291 ediciones; una política permisiva nueva no puede "olvidarse" del club; se audita con una consulta a `pg_policies`; no cambia la lógica de rol existente | Semántica menos conocida; hay que testear que ninguna permisiva quede sin efecto |
+| **RESTRICTIVE por tabla (recomendada)** | 60 políticas nuevas en vez de 291 ediciones; una política permisiva nueva no puede "olvidarse" del club; se audita con una consulta a `pg_policies`; no cambia la lógica de rol existente | Semántica menos conocida; hay que testear que ninguna permisiva quede sin efecto |
 | Agregar `club_id = get_club_id()` a cada política | Cada política se lee completa | 291 ediciones + 30 de Storage; cada política futura tiene que acordarse |
 
-La lista completa, con su comando y acción, está en [`politicas-afectadas.md`](politicas-afectadas.md) (Anexo A): las 291 de `public` (113 SELECT, 60 INSERT, 54 UPDATE, 51 DELETE, 13 ALL) agrupadas por tabla y las 30 de `storage.objects` agrupadas por bucket. Cada una queda marcada con su mecanismo: **R** (cubierta por la restrictiva), **H** (usa helpers que pasan a ser club-aware), **T** (hoy `USING (true)`, queda abierta sólo dentro del club), **P** (tabla de plataforma) y **S** (Storage).
+La lista completa, con su comando y acción, está en [`politicas-afectadas.md`](politicas-afectadas.md) (Anexo A): las 291 de `public` (113 SELECT, 60 INSERT, 54 UPDATE, 51 DELETE, 13 ALL) agrupadas por tabla y las 30 de `storage.objects` agrupadas por bucket. Cada una queda marcada con su mecanismo: **R** (cubierta por la restrictiva), **H** (usa helpers que pasan a ser club-aware), **T** (hoy `USING (true)`, queda abierta sólo dentro del club), **P** (plataforma: T&C), **S** (Storage), **G** (tabla global por persona: `profiles`, `push_tokens`, `terminos_aceptaciones`), **F** (fuera de alcance: módulo lesiones) y **X** (rol extra fuera de la base).
 
 Cambios de texto que sí hacen falta, además de la restrictiva:
 
 - Las 9 políticas `USING (true)` (`inventario.md` §2): quedan acotadas por R; se revisa si alguna debería además restringirse por rol (p. ej. `importaciones_deuda.authenticated_select_importaciones` deja ver las corridas a todo usuario del club).
-- Las 2 políticas que leen `profiles` directo sin helper pasan a usar el helper (si no, con alternativa B leerían el rol global).
-- En las 4 tablas de plataforma (`grtp_etapas`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`) las políticas de escritura `admin` pasan a `es_superadmin()`: un admin de un club no debe editar contenido que ven todos.
+- Las 2 políticas que leen `profiles` directo sin helper pasan a usar el helper (si no, leerían columnas de rol que ya no están en `profiles`).
+- **Tablas globales por persona (G)**. `profiles` no tiene `club_id`: en lugar de la restrictiva de club lleva `profiles_visibles_en_club` (RESTRICTIVE, `using (id = auth.uid() or es_miembro_del_club_activo(id))`, donde `es_miembro_del_club_activo(p)` = existe una membresía de `p` en `get_club_id()`, activa o histórica, para que el staff siga viendo a ex socios en asistencias o pagos viejos). Cada club ve sólo a las personas que son o fueron miembros suyos, y nunca en qué otros clubes están. Las políticas de UPDATE y DELETE de staff sobre `profiles` (`profiles_update_admin`, `profiles_update_subcomision`, `profiles_delete_admin`, `profiles_delete_subcomision`) se reemplazan por políticas equivalentes sobre `club_membresias`: el staff edita la membresía (rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global. La persona edita sus propios datos personales (`profiles_update_own`). La corrección de un dato personal de un socio por parte de secretaría (nombre mal cargado) pasa por `admin-socios` con auditoría, sólo si la persona es miembro del club; el cambio se ve en todos sus clubes (pregunta abierta §11.2, 2). Igual criterio en `push_tokens` y `terminos_aceptaciones` para las políticas de `admin`.
+- **T&C de plataforma (P)**: `terminos_versiones_write_admin` pasa a `es_superadmin()`; la lectura sigue abierta a `authenticated`.
+- **Fuera de alcance (F)**: las 25 políticas de las 6 tablas del módulo lesiones y las 3 del bucket `protocolos` no cambian de texto; esas tablas no reciben `club_id` en este cambio y quedan cerradas por la restrictiva de módulo (§4.3), siempre falsa porque `lesiones` tiene `modulos.disponible = false`. Es lo mínimo para que no se filtren datos entre clubes mientras el módulo esté apagado.
+- **Roles extra (X)**: las 20 políticas que sólo aplican a `colaborador`, `buffet` o `beneficios` se conservan sin efecto (§4.5). En las que listan `porteria` junto a otros roles (`gimnasio_staff_select_*`, `profiles_select_secretaria`), `porteria` sale de la lista.
 - Las 20 tablas con RLS y 0 políticas reciben igual la restrictiva (sigue sin haber permisivas, así que siguen cerradas) y su protección real está en las funciones (§2.5).
 
-Test estructural asociado (§2.7): toda tabla de `public` con columna `club_id` tiene exactamente una política restrictiva `*_aislamiento_club` con esa expresión, y toda tabla sin `club_id` está en la lista blanca de plataforma/derivadas.
+Test estructural asociado (§2.7): toda tabla de `public` con columna `club_id` tiene exactamente una política restrictiva `*_aislamiento_club` con esa expresión, y toda tabla sin `club_id` está en la lista blanca (3 globales por persona, 1 derivada, 3 de plataforma, 6 fuera de alcance de lesiones, más las de tenancy/catálogos nuevas). Las 6 de lesiones además tienen que tener la restrictiva de módulo.
 
 ### 2.4 Helpers de rol club-aware (`inventario.md` §3.2)
 
 | Helper | Cambio |
 |---|---|
-| `get_rol()` | A: sin cambio (profile por club). B/C: rol de la membresía del club activo. |
+| `get_rol()` | rol (vista activa) de la membresía del club activo (`ctx()`) |
 | `get_socio_id()` | `socios.id` por `profile_id = auth.uid()` **y** `club_id = get_club_id()` |
-| `get_deporte_subcomision()`, `tiene_acceso_deporte(text)`, `deportes_del_usuario()` | deporte de la membresía/profile del club activo; `deportes_del_usuario()` filtra `divisiones.club_id = get_club_id()` |
+| `get_deporte_subcomision()`, `tiene_acceso_deporte(text)`, `deportes_del_usuario()` | deporte de la membresía del club activo; `deportes_del_usuario()` filtra `divisiones.club_id = get_club_id()` |
 | `tiene_acceso_division(uuid)` | además exige `divisiones.club_id = get_club_id()` |
-| `tiene_rol_beneficios()`, `es_gestor_tenis()`, `tenis_perfil_gestor()`, `es_canchero()`, `tenis_perfil_staff()` | roles del club activo |
-| `tutor_menores_ids()` | `tutores_menores.club_id = get_club_id()` |
+| `es_gestor_tenis()`, `tenis_perfil_gestor()` | rol y deporte de la membresía activa |
+| `es_canchero()`, `tenis_perfil_staff()` | sin rol `canchero` (§4.5): membresía activa con rol `lector` y puesto con `modulo = 'tenis'`, más los roles de staff que ya incluyen |
+| `tiene_rol_beneficios()` | rol extra: devuelve falso en la base; el módulo `beneficios` lo opera el `admin` del club |
+| `tutor_menores_ids()` | `tutores_menores.club_id = get_club_id()`: un tutor con menores en dos clubes ve, con cada club activo, sólo los de ese club |
 | `dependientes_menores_13_ids()` | hereda de `get_socio_id()`; la edad sale de `club_parametros.edad_menor_tutor` |
-| nuevos | `get_club_id()`, `es_superadmin()`, `club_tiene_modulo(text)` |
+| nuevos | `get_club_id()`, `ctx()`, `es_superadmin()`, `es_miembro_del_club_activo(uuid)`, `club_tiene_modulo(text)`, `cambiar_club_activo(uuid)`, `mis_clubes()` |
 
 ### 2.5 Funciones SECURITY DEFINER
 
@@ -211,18 +246,18 @@ Las 150 DEFINER saltan la RLS (la restrictiva no las protege). [`funciones-afect
 
 - **U**: al inicio `v_club := get_club_id(); if v_club is null then raise …`; cada `select/update/delete` lleva `and club_id = v_club`; los ids recibidos (`p_reserva_id`, `p_division_id`, …) se validan contra `v_club`. Con las FK compuestas (§1.2) un insert que mezcle clubes falla igual, pero las lecturas necesitan el filtro.
 - **S**: firma nueva con `p_club_id uuid` obligatorio y primero. Si `auth.uid()` no es NULL (la llama también un usuario), se exige `p_club_id = get_club_id()`. Se revoca `EXECUTE` a `anon`/`authenticated` en las que sólo usa `service_role` (`tenis_procesar`, `pase_de_temporada`, `reclamar_recordatorios_eventos`, outbox de tenis, `importar_deuda_nuvix`, …).
-- **TG**: `NEW.club_id` se copia a las filas que se insertan en otras tablas (`categorias_socio_log_precio`, `sync_eventos_financieros_division`, los `tenis_avisos_*`, `tenis_historial_*`, `trg_*_asignar_division`, `sync_profile_dni`).
-- **TG (guard)**: los 6 guards (`guard_cuota_update`, `guard_evento_financiero_update`, `guard_profile_role_update`, `guard_socio_nombre_padron_update`, `guard_socio_sexo_update`, `guard_socio_update`) rechazan `NEW.club_id <> OLD.club_id`.
+- **TG**: `NEW.club_id` se copia a las filas que se insertan en otras tablas (`categorias_socio_log_precio`, `sync_eventos_financieros_division`, los `tenis_avisos_*`, `tenis_historial_*`, `trg_*_asignar_division`). `sync_profile_dni` deja de copiar: el DNI es de la persona (`profiles`, único global) y el trigger valida que `socios.dni` coincida con el de la persona vinculada.
+- **TG (guard)**: los guards (`guard_cuota_update`, `guard_evento_financiero_update`, `guard_socio_nombre_padron_update`, `guard_socio_sexo_update`, `guard_socio_update`) rechazan `NEW.club_id <> OLD.club_id`. `guard_profile_role_update` pasa a `club_membresias` (`guard_membresia_update`): sólo roles base (§4.5), sólo roles cuyo módulo el club tiene, nadie se asigna roles a sí mismo, y `lector` exige `puesto_id` del mismo club.
 - Las INVOKER que insertan (`crear_evento_financiero`, `fichar_jugador`, `guardar_mesa`) quedan cubiertas por el default/trigger de `club_id`; `registrar_intento_recupero` escribe en una tabla de plataforma (sin cambio).
 
 La clasificación U/S se tomó del inventario (§4 y §6, detección por regex); la tarea 4.1 la confirma leyendo cada invocación antes de cambiar firmas.
 
 ### 2.6 Triggers
 
-- **Nuevo** `impedir_cambio_club_id()` como `BEFORE UPDATE OF club_id` en las 65 tablas con `club_id`: rechaza el cambio para cualquier rol (incluido `service_role`); mover datos entre clubes no es una operación del producto. Si algún día hace falta, se hace con una función de plataforma que desactiva el trigger dentro de una transacción auditada.
-- **Nuevo** `asignar_club_id_desde_padre(tabla, columna)` en las 30 tablas hijo (`BEFORE INSERT`), más la FK compuesta.
+- **Nuevo** `impedir_cambio_club_id()` como `BEFORE UPDATE OF club_id` en las 60 tablas con `club_id`: rechaza el cambio para cualquier rol (incluido `service_role`); mover datos entre clubes no es una operación del producto. Si algún día hace falta, se hace con una función de plataforma que desactiva el trigger dentro de una transacción auditada.
+- **Nuevo** `asignar_club_id_desde_padre(tabla, columna)` en las 28 tablas hijo (`BEFORE INSERT`), más la FK compuesta.
 - Los 6 guards anti-escalada ya eximen `auth.uid() IS NULL` (`inventario.md` §3.3): esa exención sigue, pero el chequeo de `club_id` se pone **antes** de la exención.
-- `impedir_borrar_profile_de_socio`: con A/C sin cambio; con B, compara también el club de la membresía (un profile global no se borra mientras tenga socio en algún club).
+- `impedir_borrar_profile_de_socio`: el perfil global no se borra mientras tenga socio en algún club; dar de baja a una persona de un club es dar de baja su membresía (y su socio de ese club), no borrar el perfil.
 - Los 26 `set_updated_at` no cambian.
 
 ### 2.7 Tests de aislamiento
@@ -238,13 +273,14 @@ Recomendación: **pgTAP** para la suite nueva de aislamiento (`supabase/tests/da
 
 Estructura (ilustrativa):
 
-1. **Fixture**: dos clubes (`demo-a`, `demo-b`) con al menos una fila en cada tabla con `club_id` y un usuario por rol en cada club (los 15 roles de `profiles_rol_check`).
-2. **Estructural**: toda tabla con `club_id` tiene la restrictiva; ninguna tabla de negocio carece de `club_id` (lista blanca: 6 plataforma + 2 derivadas); toda DEFINER de la clase S tiene `p_club_id` como primer argumento; toda tabla con `club_id` tiene el trigger `impedir_cambio_club_id`.
+1. **Fixture**: dos clubes (`demo-a`, `demo-b`) con al menos una fila en cada tabla con `club_id` y un usuario por rol en cada club (los 9 roles base de §4.5, con un lector por cada modo de puesto), más una persona con membresía en los dos clubes (socio en A y entrenador en B) y un tutor con un menor en cada club.
+2. **Estructural**: toda tabla con `club_id` tiene la restrictiva; ninguna tabla de negocio carece de `club_id` (lista blanca de §2.3); toda DEFINER de la clase S tiene `p_club_id` como primer argumento; toda tabla con `club_id` tiene el trigger `impedir_cambio_club_id`.
 3. **Lectura**: para cada rol de A y cada tabla, `select count(*) from <tabla> where club_id = <B>` = 0 (generado con SQL dinámico desde el catálogo).
 4. **Escritura**: insert con `club_id = <B>` ⇒ error; update de una fila de A a `club_id = <B>` ⇒ error; delete de filas de B ⇒ 0 filas.
 5. **RPC**: cada función U llamada como usuario de A con ids de B ⇒ error o vacío (tabla de casos por función, Anexo B).
 6. **Storage**: como usuario de A, `storage.objects` con `foldername[1] = <B>` ⇒ 0 filas en los buckets privados; subir a `<B>/…` ⇒ error; `createSignedUrl` de un path de B ⇒ error.
 7. **Edge Functions**: tests Deno contra el stack local por función (§3.4).
+8. **Identidad B**: la persona con membresía en A y B ve sólo datos de A con A activo y sólo de B con B activo; dos sesiones de la misma persona con clubes activos distintos no se pisan; desactivar su membresía en A hace que la sentencia siguiente de la sesión con A activo no vea nada; el staff de A no ve el perfil de una persona que sólo es miembro de B.
 
 ```sql
 -- ilustrativo (pgTAP)
@@ -264,9 +300,9 @@ Los 8 buckets se mantienen; cambia el path a `<club_id>/<path actual>` (`inventa
 | `beneficios` (público) | `<club_id>/<beneficio_id>/…` | restrictiva por prefijo para escribir; lectura pública por URL |
 | `comprobantes` | `<club_id>/<socio_id>/…` | chequeos de `get_socio_id()` / `tutor_menores_ids()` pasan a `foldername[2]` |
 | `fichajes` | `<club_id>/<jugador_id>/…` | **políticas nuevas** (hoy no tiene, §9) |
-| `legales` (público) | `<club_id>/…` y `plataforma/…` | escribir: admin/subcomisión del club en su prefijo; super-admin en `plataforma/` |
+| `legales` (público) | sólo `plataforma/…` (T&C de plataforma, decisión 2) | escribir: sólo super-admin; queda fuera de la restrictiva por club |
 | `noticias-imagenes` (público) | `<club_id>/<autor_id>/…` | chequeo de buffet pasa a `foldername[2] = auth.uid()` |
-| `protocolos` | `<club_id>/<ts>.<ext>` | SELECT pasa a exigir prefijo del club (hoy abierto a todo `authenticated`) |
+| `protocolos` | sin cambio (fuera de alcance: módulo lesiones) | cerrado por la condición de módulo `club_tiene_modulo('lesiones')` (falsa); el SELECT abierto (§9) se corrige en el cambio que habilite el módulo |
 | `socios-fotos` | `<club_id>/<socio_id>/foto.jpg` | SELECT pasa a exigir prefijo del club y ser dueño, titular o tutor del menor (`dependientes_menores_13_ids()`, `tutor_menores_ids()`) o staff (hoy abierto) |
 | `tenis-comprobantes` | `<club_id>/<reserva_id>/…` | sigue sin políticas (sólo `service_role`); `tenis_invitado_comprobante` valida `<club_id>/<reserva_id>/%` |
 | `club-branding` (nuevo, público) | `<club_id>/logo.<ext>` | escribir admin del club / super-admin |
@@ -275,25 +311,26 @@ Los 8 buckets se mantienen; cambia el path a `<club_id>/<path actual>` (`inventa
 -- ilustrativo
 create policy objetos_aislamiento_club on storage.objects as restrictive
   for all to authenticated
-  using (bucket_id not in ('beneficios','comprobantes','fichajes','legales','noticias-imagenes',
-                           'protocolos','socios-fotos','tenis-comprobantes','club-branding')
-         or (storage.foldername(name))[1] = (select public.get_club_id())::text
-         or (bucket_id = 'legales' and (storage.foldername(name))[1] = 'plataforma'))
+  using (bucket_id not in ('beneficios','comprobantes','fichajes','noticias-imagenes',
+                           'socios-fotos','tenis-comprobantes','club-branding')
+         or (storage.foldername(name))[1] = (select public.get_club_id())::text)
   with check (bucket_id not in (/* misma lista */)
          or (storage.foldername(name))[1] = (select public.get_club_id())::text);
+-- 'protocolos' (lesiones): restrictiva aparte con (select public.club_tiene_modulo('lesiones'))
+-- 'legales': escritura sólo es_superadmin() bajo 'plataforma/'
 ```
 
-Buckets públicos: el prefijo ordena, pero la URL pública se sirve sin RLS. El `club_id` es un UUID (no adivinable) y el contenido de esos tres buckets está pensado para ser visto por socios; se acepta. Si un club exige privacidad de sus noticias, ese bucket pasa a privado con URLs firmadas (otro cambio).
+Buckets públicos: el prefijo ordena, pero la URL pública se sirve sin RLS. El `club_id` es un UUID (no adivinable) y el contenido de los buckets públicos está pensado para ser visto por socios; se acepta. Si un club exige privacidad de sus noticias, ese bucket pasa a privado con URLs firmadas (otro cambio).
 
-Columnas que guardan paths (`socios.foto_path`, `noticias.imagenes`, `noticias.imagen_path`, `protocolos.storage_path`, `documentos_fichaje.storage_path`, `tenis_reservas.comprobante_path`, `terminos_versiones.pdf_path`, `beneficios.logo_url`/`imagen_url`): como no hay datos productivos, no hay que mover objetos; sólo cambiar el código que arma el path (`app/hooks/useSobre.ts`, `app/hooks/useFichajes.ts`, `app/hooks/useProtocolos.ts`, subida de noticias en app y web, `web/app/(beneficios)/beneficios/page.tsx`, `tenis-invitados`) y el seed.
+Columnas que guardan paths (`socios.foto_path`, `noticias.imagenes`, `noticias.imagen_path`, `documentos_fichaje.storage_path`, `tenis_reservas.comprobante_path`, `terminos_versiones.pdf_path`, `beneficios.logo_url`/`imagen_url`): como no hay datos productivos, no hay que mover objetos; sólo cambiar el código que arma el path (`app/hooks/useSobre.ts`, `app/hooks/useFichajes.ts`, subida de noticias en app y web, `web/app/(beneficios)/beneficios/page.tsx`, `tenis-invitados`) y el seed.
 
 ## 3. Edge Functions con `service_role`: filtro manual por club
 
 Las 21 funciones crean el cliente con `SUPABASE_SERVICE_ROLE_KEY` (`_shared/supabase-admin.ts`) y saltan la RLS y la restrictiva. Cada una resuelve el club por una de cinco vías:
 
-- **jwt**: `auth.getUser(token)` → profile/membresía activa → `club_id`.
+- **jwt**: con el JWT del usuario, `get_club_id()` / `ctx()` por RPC con ese token (club activo de **esa sesión**, §2.2) → `club_id` y rol de la membresía. La Edge Function nunca toma el club del body sin validarlo contra la membresía.
 - **cron**: recorre `clubs where activo` (y con el módulo requerido) y procesa uno por vez.
-- **slug**: flujo público; el club viene en la URL (`/c/<slug>/…`) o en el body, resuelto con `club_publico(slug)`.
+- **slug**: flujo público; el club viene en la URL (`elvestuario.com/c/<slug>/…` o el dominio propio del club, §6.5) o en el body, resuelto con `club_publico(slug)`.
 - **token**: el club sale de la fila que el token identifica (p. ej. `tenis_reservas.club_id` por `confirmacion_token_hash`).
 - **webhook**: el club sale de la metadata del pago (`external_reference`), nunca del body sin verificar.
 
@@ -301,26 +338,26 @@ Las 21 funciones crean el cliente con `SUPABASE_SERVICE_ROLE_KEY` (`_shared/supa
 
 | # | Función | Auth hoy | Resolución del club | Riesgo si no filtra | Cambio |
 |---|---|---|---|---|---|
-| 1 | `actualizar-mi-mail` | JWT | jwt | bajo (sólo el usuario propio) | mail sintético con club (§5) |
+| 1 | `actualizar-mi-mail` | JWT | ninguna: actúa sobre la persona global | bajo (sólo el usuario propio) | sin club: cambia el mail de la persona (vale para todos sus clubes); reconoce sintéticos por el patrón `u-<uuid>@<dominio>` |
 | 2 | `admin-socios` | JWT secretaría/admin | jwt; validar `socios.club_id` del id recibido | alto: editar/validar foto de socio de otro club | `scoped()` + chequeo del id |
-| 3 | `admin-usuarios` | JWT subcomisión/admin | jwt; validar club del usuario destino | crítico: crear, cambiar roles o borrar cuentas de otro club | `scoped()`; roles permitidos por plan (§4); alta de usuario con `club_id` |
+| 3 | `admin-usuarios` | JWT subcomisión/admin | jwt; validar que la membresía destino sea del club | crítico: crear, cambiar roles o borrar cuentas de otro club | alta de cuenta = **crear o reutilizar la persona** (por DNI o mail) + crear la membresía en el club; cambiar roles = editar la membresía; baja = desactivar la membresía (nunca borra la persona ni su usuario de Auth); roles base y permitidos por plan (§4.5); `lector` con `puesto_id` |
 | 4 | `aviso-inactividad-gimnasio` | cron | cron (clubes con `gimnasio`) | medio: mezcla de socios en un envío | `forEachClub('gimnasio')`; 20 días desde `club_parametros`; servicio por `servicios_opcionales.tipo` |
 | 5 | `gimnasio-turnos` | JWT socio | jwt → socio del club | alto: reservar en franjas de otro club | RPC `gimnasio_*` con club; zona horaria del club |
 | 6 | `gimnasio-turnos-admin` | JWT staff | jwt | alto: editar franjas/config de otro club | idem; `requireModulo('gimnasio')` |
 | 7 | `gimnasio-turnos-fijos` | cron | cron (clubes con `gimnasio_turnero`) | medio: una config para todos | `p_club_id` a `gimnasio_materializar_fijos`/`gimnasio_procesar_faltas` |
 | 8 | `importar-deuda` | JWT secretaría | jwt → `p_club_id` a `importar_deuda_nuvix` | crítico: matcheo por `cod_cliente`/`numero_socio` pisa otro club | `p_club_id`; categorías exentas por flag |
 | 9 | `importar-servicios` | JWT secretaría | jwt | crítico: `numero_socio` no es único entre clubes | `scoped()` en todo lookup |
-| 10 | `importar-socios` | JWT secretaría | jwt | crítico: matcheo por `dni`; mail sintético colisiona | `scoped()`; parser por integración del club (§6.3); mail sintético con club |
-| 11 | `login-dni` | público | slug (A/C) o ninguna (B, DNI global) | alto: DNI ambiguo entre clubes | **depende de §5** |
-| 12 | `notifications` | JWT | jwt | alto: push a destinatarios de otro club | `scoped()`; `FEATURE_LESIONES` → `club_tiene_modulo('lesiones')` |
+| 10 | `importar-socios` | JWT secretaría | jwt | crítico: matcheo por `dni`; mail sintético colisiona | `scoped()`; parser por integración del club (§6.3); por fila: si el DNI ya es una persona, **crea membresía `socio` y socio en este club** sin tocar su usuario, mail ni datos globales; si no, crea persona (mail real si está libre, si no sintético `u-<uuid>@<dominio>`) + membresía + socio. El reporte no distingue "persona nueva" de "persona existente" (no revela pertenencias a otros clubes) |
+| 11 | `login-dni` | público | ninguna: el DNI identifica a la persona (único global) | medio: enumeración de DNIs (rate limit actual) | sin slug: DNI → persona → mail → `signInWithPassword`; la respuesta no depende de cuántos clubes tenga. Después del login, el cliente fija el club activo (§5.3) |
+| 12 | `notifications` | JWT | jwt | alto: push a destinatarios de otro club | `scoped()`; destinatarios = personas con membresía activa en el club; cada push lleva `club_id` en `data` (§5.3); `FEATURE_LESIONES` → `club_tiene_modulo('lesiones')` (falso) |
 | 13 | `recordatorio-debito` | cron | cron (clubes con `cobro_cuotas`) | medio: calendario de débito global | `fechas_debito_automatico` por club |
 | 14 | `recordatorio-deuda` | cron | cron (clubes con `morosidad`) | alto: lookup por `numero_socio` mezcla clubes | `_shared/recordatorio-deuda.ts` con `club_id`; día de aviso y zona horaria por club |
 | 15 | `recordatorio-eventos` | cron | cron, o RPC que devuelve `club_id` por fila | bajo/medio: agrupar sesiones de clubes distintos | agrupar por `(club_id, sesión)`; zona horaria por club |
-| 16 | `registro-tutor` | público | slug del club (o el club del socio menor encontrado dentro de ese club) | alto: DNI del menor ambiguo; tutor global | **depende de §5** para el profile del tutor |
+| 16 | `registro-tutor` | público | slug del club (URL `/c/<slug>/…` o club elegido en la app) | alto: DNI del menor ambiguo; tutor global | el menor se busca sólo en el club del slug; si el DNI del tutor ya es una persona, se le pide iniciar sesión (no se crean credenciales nuevas) y se crea su membresía `tutor` + `tutores_menores` con `club_id`; si no, se crea la persona |
 | 17 | `socios-pagos` | JWT + webhook MP | jwt; webhook → `external_reference` = `<club_id>:<pago_id>` verificado contra `pagos_socios` | alto: un token MP para todos | token MP por club (§7.4); sin rediseñar el flujo |
-| 18 | `socios-qr` | JWT lector/socio | jwt del lector | crítico: un escáner validaría carnets de otro club | lookup de `socios` acotado al club del lector (un carnet de otro club da "no encontrado"); el QR puede llevar el `club_id` sólo para mostrar "carnet de otro club" |
+| 18 | `socios-qr` | JWT lector/socio | jwt del lector → membresía → **puesto** (`puestos_acceso`) | crítico: un escáner validaría carnets de otro club | lookup de `socios` acotado al club del lector (un carnet de otro club da "no encontrado"; el QR puede llevar el `club_id` sólo para mostrar "carnet de otro club"); la regla de servicio y el modo de cámara salen del puesto, no del rol (reemplaza `servicio-por-rol.ts`, §4.5); el acceso se registra con `puesto_id` |
 | 19 | `tenis-cron` | cron | cron (clubes con `tenis`) | medio: `tenis_procesar` y outbox globales | `p_club_id` en `tenis_procesar` y `tenis_avisos_*`; `tenisNotificar.ts` lee `tenis_config` por club |
-| 20 | `tenis-gestion` | JWT gestor/canchero + anon | jwt | alto: audiencia de novedades y comprobantes de otro club | RPC con `p_club_id = club del JWT`; paths `<club_id>/…` |
+| 20 | `tenis-gestion` | JWT gestor/lector de tenis + anon | jwt | alto: audiencia de novedades y comprobantes de otro club | RPC con `p_club_id = club del JWT`; paths `<club_id>/…`; el "canchero" pasa a ser un lector con puesto del módulo `tenis` |
 | 21 | `tenis-invitados` | público (web) | slug en la URL pública para grilla/reserva; token → `tenis_reservas.club_id` para confirmar y subir comprobante | alto: grilla y reservas sin club | `p_club_id` en `tenis_invitado_*`; alias de pago de `tenis_config` del club |
 
 `_shared` con acceso a base (`inventario.md` §4): `recordatorio-deuda.ts`, `tenisNotificar.ts`, `tutores.ts` reciben `clubId` como parámetro obligatorio; `recupero-intentos.ts` sigue global; `club.ts` se elimina (§7); `email.ts`, `tenisReglas.ts`, `recupero-password.ts`, `parse-padron-socios.ts` reciben el club resuelto.
@@ -331,7 +368,7 @@ Las 21 funciones crean el cliente con `SUPABASE_SERVICE_ROLE_KEY` (`_shared/supa
 // ilustrativo
 export type ClubCtx = { clubId: string; slug: string; via: 'jwt' | 'cron' | 'slug' | 'token' | 'webhook' }
 
-export async function resolveClubFromUser(req: Request): Promise<{ user: User; ctx: ClubCtx; rol: string }>
+export async function resolveClubFromUser(req: Request): Promise<{ user: User; ctx: ClubCtx; rol: string }> // club activo de la sesión del token + membresía
 export async function resolveClubFromSlug(slug: string): Promise<ClubCtx>          // 404 si no existe o inactivo
 export async function forEachClub(modulo: string | null, fn: (ctx: ClubCtx) => Promise<void>): Promise<Resumen>
 export function requireModulo(ctx: ClubCtx, modulo: string): Promise<void>         // 403 'modulo_inactivo'
@@ -407,7 +444,7 @@ $$;
 
 | Módulo | Tipo | Plan | Tablas / funciones / Edge Functions afectadas |
 |---|---|---|---|
-| `carnet` | base | socio | `socios`, `socios_secrets`, `accesos`, `socios-qr` |
+| `carnet` | base | socio | `socios`, `socios_secrets`, `socios-qr` (mostrar y validar el carnet propio) |
 | `calendario` | base | socio | `eventos` (lectura de socio), `agenda_socio` |
 | `noticias` | base | socio | `noticias`, `notificaciones*`, `notifications` |
 | `padron` | base | socio | `socios`, `categorias_socio`, `importar-socios`, `admin-socios` |
@@ -417,22 +454,23 @@ $$;
 | `cuerpo_tecnico` | base | club_completo | `divisiones`, `jugadores`, `asistencias`, `equipos`, `mesas_de_partido`, `mesa_jugadores`, `resultados`, `recordatorio-eventos` |
 | `eventos_financieros` | base | club_completo | `eventos_financieros*`, `cobranzas`, `egresos_evento`, `pedidos`, `items_pedido` |
 | `fichajes` | base | club_completo | `fichajes`, `documentos_fichaje`, bucket `fichajes` |
-| `control_acceso` | extra | — | roles `porteria`, `canchero`, `buffet`, `pileta`; escaneo en `socios-qr` |
+| `control_acceso` | extra | — | rol `lector`, `puestos_acceso`, `accesos`, escaneo en `socios-qr` (§4.5) |
 | `personalizacion` | extra | — | `club_branding`, bucket `club-branding` |
 | `tenis` | opcional | — | `tenis_*` (15 tablas, 104 funciones), `tenis-cron`, `tenis-gestion`, `tenis-invitados` |
-| `gimnasio` | opcional | — | `gimnasio_*`, rol `cliente_gimnasio`, `aviso-inactividad-gimnasio` |
+| `gimnasio` | opcional | — | `gimnasio_*`, `aviso-inactividad-gimnasio`; el control de entrada es un puesto `autoservicio` con servicio de gimnasio (requiere `control_acceso` para escanear) |
 | `gimnasio_turnero` | opcional (`requiere gimnasio`) | — | `gimnasio-turnos`, `gimnasio-turnos-admin`, `gimnasio-turnos-fijos` |
-| `beneficios` | opcional | — | `beneficios`, bucket `beneficios`, rol `beneficios` |
-| `lesiones` | opcional, `disponible = false` | — | `lesiones`, `protocolos*`, `grtp_etapas` |
+| `beneficios` | opcional | — | `beneficios`, bucket `beneficios`; lo carga el `admin` del club (el rol `beneficios` es extra futuro) |
+| `lesiones` | **fuera de alcance**, `disponible = false` | — | `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas`, bucket `protocolos`: sin `club_id` en este cambio, cerrados por la restrictiva de módulo (decisión 3) |
 
-El reparto de roles por plan sigue la tabla de roles de `CLAUDE.md` (propuesta, no decidida): `admin-usuarios` y `guard_profile_role_update` rechazan asignar un rol cuyo módulo el club no tiene (p. ej. `entrenador` sin `cuerpo_tecnico`, `canchero` sin `control_acceso`). La administración de clubes sin "Club completo" (pregunta del PRD) queda en el rol `admin` del club (§6).
+El reparto de roles por plan está en §4.5: `admin-usuarios` y `guard_membresia_update` rechazan asignar un rol que no es base o cuyo módulo el club no tiene (p. ej. `entrenador` sin `cuerpo_tecnico`, `lector` sin `control_acceso`). La administración de clubes sin "Club completo" queda en el rol `admin` del club (§6).
 
 ### 4.3 Enforcement en el servidor (no sólo UI)
 
 - **Tablas con políticas** del módulo: una segunda RESTRICTIVE por tabla, `<tabla>_modulo`, con `using ((select club_tiene_modulo('<modulo>')))`. Al apagar un módulo, sus datos quedan intactos pero inaccesibles.
 - **Funciones DEFINER** del módulo (las `tenis_*`, `gimnasio_*`): chequeo al inicio (`tenis_error('modulo_inactivo')` y equivalente en gimnasio), con `p_club` en las de clase S.
 - **Edge Functions**: `requireModulo(ctx, …)` después de resolver el club; los crons sólo iteran clubes con el módulo.
-- **Storage**: los buckets de módulo (`beneficios`, `fichajes`, `protocolos`, `tenis-comprobantes`) suman la condición del módulo en la restrictiva.
+- **Storage**: los buckets de módulo (`beneficios`, `fichajes`, `tenis-comprobantes`) suman la condición del módulo en la restrictiva; `protocolos` (lesiones) queda cerrado sólo por la condición de módulo.
+- **Tablas del módulo lesiones** (fuera de alcance): reciben **sólo** la restrictiva `<tabla>_modulo` (sin `club_id`, sin restrictiva de club). Con `disponible = false` es siempre falsa: nadie lee ni escribe, ningún club ve datos de otro.
 
 ### 4.4 App y web
 
@@ -442,54 +480,111 @@ El reparto de roles por plan sigue la tabla de roles de `CLAUDE.md` (propuesta, 
 - **Web (Next.js 16)**: el layout del route group resuelve club y módulos en el servidor por request (cacheado por request; revalidación corta etiquetada por club) y oculta rutas; cada página de módulo valida además en el servidor y responde 404 si el módulo está apagado.
 - Navegación por rol: un rol cuyo módulo está apagado no se ofrece en "VISTA ACTIVA".
 
-## 5. Socio de más de un club — **Decisión pendiente del usuario**
+### 4.5 Roles del producto base y rol `lector` (decisión 4)
 
-Pregunta: ¿una misma persona (mismo DNI) puede ser socia, tutora o staff de dos clubes, y con qué cuenta? Hechos que se rompen hoy están en `inventario.md` §8. **No se decide acá**: se presentan tres alternativas y se marca qué partes del diseño dependen de la elección.
+El producto base tiene sólo estos roles. Viven en `club_membresias.rol` / `roles[]` (§5), no en `profiles`:
+
+| Rol | Plan mínimo / módulo | Responsabilidad |
+|---|---|---|
+| `socio` | Socio (`carnet`) | Carnet QR, cuotas, noticias, calendario, agenda, servicios |
+| `tutor` | Socio | Adulto no socio vinculado a menores: ve sus datos en sólo lectura y recibe sus pushes. **Asumido, a confirmar por el usuario** (el plan Socio lo necesita para menores) |
+| `admin` | todos los planes | Administrador **del club**: usuarios de staff, puestos, divisiones, configuración, beneficios si el club tiene el módulo. **Asumido, a confirmar por el usuario** |
+| `secretaria` | Gestión (`secretaria`) | Socios, importadores, deuda, noticias |
+| `subcomision` | Club completo (`cuerpo_tecnico`) | Visión global, usuarios de staff, recaudaciones, noticias, informes |
+| `coordinador` | Club completo | Calendario de sus divisiones, actividades, mueve jugadores |
+| `entrenador` | Club completo | Asistencia, partidos y resultados |
+| `manager` | Club completo (`eventos_financieros`, `fichajes`) | Cobranzas de viajes y tercer tiempos, egresos, fichajes |
+| `lector` | extra Control de acceso (`control_acceso`) | Escanea carnets en un puesto de acceso |
+
+```sql
+-- ilustrativo
+alter table public.club_membresias
+  add constraint club_membresias_rol_check check (rol = any (array[
+    'socio','tutor','admin','secretaria','subcomision','coordinador','entrenador','manager','lector'])),
+  add constraint club_membresias_roles_check check (roles <@ array[
+    'socio','tutor','admin','secretaria','subcomision','coordinador','entrenador','manager','lector']),
+  add constraint club_membresias_lector_puesto check (not ('lector' = any(roles)) or puesto_id is not null);
+```
+
+**Rol `lector` único, atado a un puesto.** `puestos_acceso (id, club_id, nombre, modo, servicio_requerido_id, modulo, activo)` describe cada punto de control del club: `modo = 'autoservicio'` (cámara frontal; el socio acerca su carnet, como hoy `porteria`) o `'atendido'` (cámara trasera; un operador escanea, como hoy `canchero`/`pileta`/`buffet`); `servicio_requerido_id` es el servicio que el socio tiene que tener para pasar (gimnasio, pileta) o NULL (sólo socio activo); `modulo` liga el puesto a un módulo opcional (`tenis`, `gimnasio`) cuando el puesto opera funciones de ese módulo. **Recomendación: el puesto es un campo de la membresía (`club_membresias.puesto_id`)** y no se elige al iniciar sesión: los lectores suelen ser dispositivos fijos o personas con un único puesto, la regla de acceso queda en el servidor (no depende de una elección del cliente que habría que guardar por sesión, como el club activo) y el admin cambia el puesto editando la membresía. Tradeoff: una persona que cubre dos puestos necesita que el admin la cambie (o, en un cambio futuro, una lista de puestos permitidos + elección por sesión en `sesiones_club`).
+
+`socios-qr` deja de usar `servicio-por-rol.ts`: resuelve la membresía del lector → su puesto → valida que el socio sea del club, esté activo y tenga `servicio_requerido_id` si el puesto lo pide; el modo de cámara también sale del puesto. `accesos` registra `puesto_id` (FK compuesta a `puestos_acceso`) en vez de `punto`; `tenis_checkin` escribe el puesto del lector y `gimnasio_procesar_faltas` lee los accesos de puestos con `modulo = 'gimnasio'`.
+
+Migración de los roles actuales a la base:
+
+| Hoy | En la base | Qué se pierde (pasa a módulo o extra futuro) |
+|---|---|---|
+| `porteria` (escaneo autoservicio, exige gimnasio) | `lector` + puesto `autoservicio` con servicio de gimnasio y `modulo = 'gimnasio'` | El panel web `(porteria)` de accesos y turnos pasa a ser parte del módulo `gimnasio` para `admin` |
+| `canchero` (escaneo atendido + check-in y cobros de tenis) | `lector` + puesto `atendido` con `modulo = 'tenis'` | El check-in y los cobros de tenis son funciones del módulo `tenis` para el lector con puesto de tenis, no un rol |
+| `pileta` (escaneo atendido, exige servicio Pileta) | `lector` + puesto `atendido` con servicio de pileta | nada |
+| `buffet` (escaneo + promociones) | `lector` + puesto `atendido` para el escaneo | Las promociones a socios pasan a un módulo futuro; en la base las publica el staff como noticias |
+
+**Roles extra (a futuro, con valor agregado).** No forman parte del producto base, el CHECK no los admite y sus políticas quedan sin efecto (mecanismo X del Anexo A). Se pueden reintroducir como extra o como parte de un módulo:
+
+| Rol | Qué hacía | Cómo volvería |
+|---|---|---|
+| `colaborador` | Ayudante de una división: sólo toma asistencia y recibe el recordatorio de eventos | Extra de Club completo |
+| `porteria` | Escaneo autoservicio de gimnasio y panel web de accesos y turnos | Cubierto por `lector` + puesto; el panel, como función del módulo `gimnasio` |
+| `canchero` | Escaneo atendido, check-in de reservas y cobros de tenis | Cubierto por `lector` + puesto de tenis |
+| `buffet` | Escaneo y promociones a socios (app y panel `(buffet)`) | Escaneo con `lector`; promociones como módulo extra |
+| `pileta` | Escaneo atendido con servicio Pileta | Cubierto por `lector` + puesto |
+| `beneficios` | Sólo web: carga los comercios del club de beneficios | Rol propio del módulo `beneficios` si el club no quiere dárselo al `admin` |
+| `cliente_gimnasio` | No socio con carnet del gimnasio y agenda | Rol del módulo `gimnasio` (cliente sin cuota social) |
+
+## 5. Identidad multi-club — **Decisión: B** (identidad global + membresías)
+
+Pregunta original: ¿una misma persona (mismo DNI) puede ser socia, tutora o staff de dos clubes, y con qué cuenta? Hechos de partida en `inventario.md` §8. **Decisión del usuario (2026-11-28): alternativa B.**
 
 ### 5.1 Alternativas
 
-- **(A) Una cuenta por club.** Cada club tiene sus propios usuarios de Auth y su `profiles` (con `club_id`). La misma persona en dos clubes tiene dos cuentas independientes.
-- **(B) Identidad global + membresías.** Un usuario de Auth y un `profiles` por persona (global, sin `club_id`); tabla `club_membresias (user_id, club_id, rol, roles[], divisiones[], deporte, activa)`; la sesión tiene un club activo y `get_club_id()` lo lee (de una tabla de sesión o de un claim, §2.2).
-- **(C) Híbrido.** Persona global (`personas`: DNI, mail real, push tokens, credenciales) y un `profiles` por club que apunta a la persona; el login identifica a la persona y luego elige uno de sus profiles; RLS y `get_rol()` siguen usando el profile del club como hoy.
+- **(B) Identidad global + membresías — elegida.** Un usuario de Auth y un `profiles` por persona (global, sin `club_id`); `club_membresias (user_id, club_id, rol, roles[], divisiones[], deporte, puesto_id, activa, …)`; la sesión tiene un club activo (§2.2) y la persona cambia de club desde Mi perfil sin volver a iniciar sesión.
+- (A) Una cuenta por club — **descartada**: el mail real sólo puede estar en una cuenta y cambiar de club obliga a cerrar sesión.
+- (C) Híbrido (`personas` + un `profiles` por club) — **descartada**: dos tablas de identidad para llegar al mismo resultado que B, con más superficie.
 
-### 5.2 Impacto
+### 5.2 Modelo de datos
 
-| Aspecto | A — cuenta por club | B — identidad global + membresías | C — híbrido |
-|---|---|---|---|
-| Login por DNI (`login-dni`) | DNI es por club: hace falta el club en el pedido (selector de club en la app, link con slug, o app por club). Si se busca en todos los clubes y hay varios, mostrar la lista revela pertenencias | DNI identifica a la persona: login sin ambigüedad; después se elige el club activo | Igual que B para el login; después se elige el profile/club |
-| Mails sintéticos | `socio-<slug>-<numero>@<dominio>` (el número se repite entre clubes; el slug lo desambigua) | uno por persona, `u-<uuid>@<dominio>`; ya no depende del número de socio | uno por persona (como B) |
-| Mail real | Un mail real sólo puede estar en una cuenta de Auth: la segunda cuenta usa sintético o pide otro mail | Uno por persona, sin conflicto | Uno por persona |
-| `profiles.rol/roles/divisiones/deporte` | Sin cambio (ya son por club porque el profile es del club) | Pasan a `club_membresias`; `get_rol()` y los helpers leen la membresía activa | Sin cambio en el profile del club |
-| `socios.profile_id UNIQUE` | Sin cambio | `(club_id, profile_id)` | Sin cambio (profile por club) |
-| `profiles_dni_unique` | `(club_id, dni)` | global (persona) | en `personas` (global); en `profiles` `(club_id, dni)` |
-| Push tokens | Por cuenta: si la persona está logueada en un solo club, recibe sólo ese club | Por persona: recibe pushes de todos sus clubes (el push lleva `club_id` para abrir el club correcto) | Por persona (en `personas`), con `club_id` en cada push |
-| Carnet TOTP (`socios_secrets`) | Por socio (= por club) | Por socio (= por club): la persona tiene un carnet por club | Por socio |
-| Tutor (`tutores_menores`) | El tutor tiene una cuenta por club donde tiene menores | Un tutor, menores en varios clubes; `tutor_menores_ids()` filtra por club activo | Como B |
-| Cambio de club en la UX | Cerrar sesión y entrar con la otra cuenta (o varias sesiones guardadas en la app) | Selector de club en Mi perfil (como hoy "VISTA ACTIVA"), sin re-login | Selector de club; por debajo cambia el profile |
-| `get_club_id()` | `profiles.club_id` | membresía activa de la sesión | `profiles.club_id` del profile activo |
-| Aislamiento | Máximo y simple: nada se comparte salvo Auth | Hay datos compartidos (profile, push tokens): más casos a testear | Compartido sólo `personas`; RLS igual que A |
-| Costo de implementación | El menor | El mayor (helpers, `profiles` con 11 políticas, 3 Edge Functions de alta, app) | Medio-alto (tabla nueva + login + selector) |
-| Riesgo de volver atrás | Pasar de A a B/C después requiere fusionar cuentas | Pasar de B a A requiere partir cuentas | Intermedio |
+| Tabla | Qué guarda | Qué sale |
+|---|---|---|
+| `profiles` (global) | `id` (= `auth.users.id`), `nombre`, `dni` (único global), `mail_sintetico_omitido`, `activo` (cuenta habilitada en la plataforma), `ultimo_club_id`, `created_at`, `updated_at` | `rol`, `roles[]`, `divisiones[]`, `deporte` pasan a `club_membresias` |
+| `club_membresias` (por club) | ver §1.1; UNIQUE `(user_id, club_id)`; `activa` y `hasta` para bajas | — |
+| `sesiones_club` | club activo por sesión (§2.2) | — |
+| `socios` | `(club_id, profile_id)` único: la persona tiene un socio (y un carnet) por club | `profile_id` deja de ser único global |
+| `tutores_menores` | `club_id` copiado del socio menor | — |
+| `push_tokens` | por persona y dispositivo, sin club | — |
 
-### 5.3 Qué no depende de la decisión
+Reglas:
 
-Todo lo de §1 salvo `profiles` y sus 3 unicidades, §2 salvo el cuerpo de `get_club_id()`/`get_rol()` y de `impedir_borrar_profile_de_socio`, §2.8 Storage, §3 salvo `login-dni`, `registro-tutor`, `importar-socios`/`actualizar-mi-mail` (mail sintético) y `admin-usuarios` (alta de cuenta), §4, §6 salvo "primer admin", §7.
+- **Revocación inmediata**: `get_club_id()` valida la membresía activa en cada sentencia (§2.1); desactivar una membresía o un club corta el acceso en la sentencia siguiente, en todos los dispositivos.
+- **Qué ve cada club de una persona**: sólo si tiene (o tuvo) membresía en ese club (`profiles_visibles_en_club`, §2.3), y nunca en qué otros clubes está. El staff edita la membresía, no el perfil global; los datos personales los edita la persona (o secretaría por `admin-socios` con auditoría, §2.3).
+- **Mail sintético**: `u-<uuid>@<dominio de plataforma>` por persona (uuid aleatorio), independiente del número de socio y del club. Lo usan `importar-socios`, `admin-usuarios` y `registro-tutor` cuando no hay mail real libre; `actualizar-mi-mail` reconoce sintéticos por ese patrón.
+- **Carnet TOTP**: `socios_secrets` sigue por socio, o sea por club; una persona en dos clubes tiene dos carnets y la app muestra el del club activo.
+- **Super-admin**: sin cambios; `plataforma_admins` es independiente de las membresías (§6.1).
 
-### 5.4 Qué depende
+### 5.3 Flujos
 
-`get_club_id()`, `get_rol()` y los helpers de §2.4; columnas de `profiles` y `club_membresias`; `profiles_dni_unique`, `socios_profile_id_key`, `solicitudes_baja_una_pendiente_por_perfil`; `login-dni`, `registro-tutor`, `importar-socios`, `admin-usuarios`, `actualizar-mi-mail`; formato del mail sintético; `push_tokens` (y si el push lleva `club_id`); selector de club en app y web. En `tasks.md` estas tareas llevan **[depende de #5]**.
+| Flujo | Comportamiento |
+|---|---|
+| **Login por DNI** (`login-dni`) | El DNI identifica a la persona: DNI → `profiles` → mail → contraseña. Sin slug ni club en el pedido, y la respuesta no cambia según cuántos clubes tenga. Después del login el cliente llama a `mis_clubes()` y fija el club activo con `cambiar_club_activo()`: (1) si llegó por una URL o link de club (`/c/<slug>`) y es miembro, ese club; (2) si no, `ultimo_club_id` si sigue vigente; (3) si tiene una sola membresía, ésa; (4) si no, selector de club. Sin membresías activas: pantalla "no tenés clubes activos". |
+| **Cambio de club** | Selector en Mi perfil (junto a "VISTA ACTIVA") en app y web; `cambiar_club_activo()`; el cliente invalida cachés por club, recarga `mis_modulos()`, branding y vista activa, y re-suscribe Realtime. Sin re-login. |
+| **Importar socios** (`importar-socios`) | Por fila: si el DNI ya es una persona, se crea la membresía `socio` y el socio en este club (sin tocar su usuario, mail ni datos globales); si no, se crea la persona. El reporte no revela si la persona ya existía. |
+| **Alta de cuenta de staff** (`admin-usuarios`) | Crear o reutilizar la persona (por DNI o mail) + crear o actualizar la membresía con sus roles; la baja desactiva la membresía. Sólo el super-admin puede deshabilitar una persona en la plataforma. |
+| **Registro de tutor** (`registro-tutor`) | Con el slug del club: busca al menor en ese club; si el tutor ya es una persona, inicia sesión y se le agrega la membresía `tutor` en ese club; si no, se crea. `tutor_menores_ids()` filtra por el club activo. |
+| **Push** | Tokens por persona; cada push lleva `data.club_id` (y el nombre corto del club en el título si la persona tiene más de un club); sólo reciben las personas con membresía activa en ese club. Al tocar un push de otro club la app llama a `cambiar_club_activo()` antes de navegar; si la membresía ya no está activa, muestra un aviso y no cambia. |
+| **Mail** (`actualizar-mi-mail`) | Cambia el mail de la persona (vale para todos sus clubes). |
 
-Para que el resto avance sin decidir: el diseño define `get_club_id()` como la única fuente del club en SQL y `resolveClubFromUser()` como la única en Edge Functions; las dos se implementan primero con la forma de A/C (`profiles.club_id`), que es la más simple, y se reescriben sólo esas dos piezas si se elige B.
+### 5.4 Qué cambia respecto de la versión con alternativas abiertas
 
-## 6. Super-admin y onboarding de un club nuevo
+Las tareas antes marcadas como dependientes de esta decisión ahora son tareas concretas de B (`tasks.md` grupos 2, 4, 5, 8 y 9). La fuente única del club sigue siendo `get_club_id()` en SQL y `resolveClubFromUser()` en Edge Functions; no hay una implementación provisoria "A/C" que después se reescriba.
+
+## 6. Super-admin, onboarding de un club nuevo y URL por club
 
 ### 6.1 Super-admin de plataforma
 
-- `plataforma_admins (user_id)` + `es_superadmin()` (DEFINER, lee esa tabla). **No** es un rol de `profiles.roles`: así no aparece en la RLS de ningún club ni puede asignarlo un admin de club.
-- El super-admin no lee datos de clubes por RLS (la restrictiva no tiene excepción para él). Opera por una Edge Function `plataforma-admin` (JWT + `es_superadmin()` + `service_role`), con acciones acotadas: crear club, cambiar plan y overrides de módulos, crear o reemplazar el primer admin, desactivar un club, ver métricas agregadas (conteos, no datos personales).
+- `plataforma_admins (user_id)` + `es_superadmin()` (DEFINER, lee esa tabla). **No** es un rol de `club_membresias.roles`: así no aparece en la RLS de ningún club ni puede asignarlo un admin de club. No cambia con la identidad B.
+- El super-admin no lee datos de clubes por RLS (la restrictiva no tiene excepción para él). Opera por una Edge Function `plataforma-admin` (JWT + `es_superadmin()` + `service_role`), con acciones acotadas: crear club, cambiar plan y overrides de módulos, crear o reemplazar el primer admin, desactivar un club, publicar versiones de los T&C de plataforma, dar de alta dominios propios (§6.5), ver métricas agregadas (conteos, no datos personales).
 - Cada acción queda en `plataforma_auditoria (actor, accion, club_id, detalle, created_at)`.
-- Panel web nuevo `(plataforma)` en `web/` (guard: `es_superadmin()`), separado de los paneles de club.
-- `admin` sigue siendo admin **del club** (hoy "transversal"): asigna `deporte`, `beneficios`, `pileta` y crea divisiones dentro de su club.
+- Panel web nuevo `(plataforma)` en `web/` (guard: `es_superadmin()`), en `elvestuario.com/plataforma`, fuera de las rutas `/c/<slug>`.
+- `admin` es admin **del club** (hoy "transversal"): gestiona usuarios de staff y puestos de acceso, asigna `deporte`, crea divisiones y carga beneficios dentro de su club.
 
 ### 6.2 Alta de un club
 
@@ -497,23 +592,36 @@ Acción `crear-club` de `plataforma-admin`, que llama a `crear_club(...)` (DEFIN
 
 1. Fila en `clubs` (slug, nombre, nombre corto, plan, zona horaria, `config` con contacto y alias de pago), `club_parametros` con los defaults actuales (13, 20, 3, 22, 20), `club_branding` vacío, `club_deportes`, `club_modulos` (extras y opcionales elegidos).
 2. Singletons: `gimnasio_config` (si `gimnasio`), `division_automatica_config` (`activa = false`), `tenis_config` + `tenis_horarios` (7 filas) + `tenis_canchas` (si `tenis`, cantidad elegida), como hoy hace `supabase/seed.sql`.
-3. Catálogos iniciales: categorías de socio por defecto con sus flags (`exenta`, `beca_deporte`, `es_cliente_gimnasio`), servicios por deporte con `deporte`/`tipo`, divisiones por deporte si el plan es Club completo (opcional, plantilla por deporte).
+3. Catálogos iniciales: categorías de socio por defecto con sus flags (`exenta`, `beca_deporte`, `es_cliente_gimnasio`), servicios por deporte con `deporte`/`tipo`, divisiones por deporte si el plan es Club completo (opcional, plantilla por deporte); si el club tiene `control_acceso`, un puesto de acceso inicial.
 4. `club_contadores` (`numero_socio = 0`).
-5. Primer admin: la Edge Function crea (o vincula, según §5) el usuario de Auth con `auth.admin.inviteUserByEmail` y su profile/membresía `admin` del club. **[depende de #5]**
+5. Primer admin: la Edge Function busca la persona por mail (o DNI); si existe, le crea la membresía `admin` del club (y la persona lo ve en su selector de clubes); si no, crea el usuario con `auth.admin.inviteUserByEmail`, su `profiles` global y la membresía `admin`.
 6. Storage: no hay que crear carpetas (los prefijos de Storage son virtuales); el primer upload crea `<club_id>/…`.
 7. Auditoría.
 
-Desactivar un club (`clubs.activo = false`) hace que `get_club_id()` devuelva NULL para sus usuarios y que los crons lo salteen; no borra datos.
+Los términos y condiciones **no** se crean por club: hay un único T&C de plataforma (§1.2) y el primer ingreso de cada persona pide aceptarlo si no aceptó la versión vigente.
+
+Desactivar un club (`clubs.activo = false`) hace que `get_club_id()` devuelva NULL para sus sesiones y que los crons lo salteen; no borra datos.
 
 ### 6.3 Carga del padrón
 
-- **Importador CSV genérico** (default para clubes nuevos): plantilla con columnas `numero_socio` (opcional; si falta se numera con `club_contadores`), `dni`, `apellido`, `nombre`, `fecha_nacimiento`, `sexo`, `email`, `telefono`, `categoria`, `dni_titular_grupo` (para `cabecera_id`), `servicios` (separados por `;`). Usa el mismo flujo de `importar-socios` (vista previa / dry-run, reporte, aplicar) con un parser nuevo `_shared/parse-padron-generico.ts`.
+- **Importador CSV genérico** (default para clubes nuevos): plantilla con columnas `numero_socio` (opcional; si falta se numera con `club_contadores`), `dni`, `apellido`, `nombre`, `fecha_nacimiento`, `sexo`, `email`, `telefono`, `categoria`, `dni_titular_grupo` (para `cabecera_id`), `servicios` (separados por `;`). Usa el mismo flujo de `importar-socios` (vista previa / dry-run, reporte, aplicar) con un parser nuevo `_shared/parse-padron-generico.ts`, y la regla de identidad B de §5.3 (persona existente por DNI ⇒ sólo membresía y socio).
 - **NUVIX** queda como integración opcional por club: `clubs.config.integraciones.padron = 'generico' | 'nuvix'` elige el parser (`parse-padron-socios.ts`, `parse-padron-servicios.ts`) y habilita `importar-deuda` con el formato NUVIX. Los mapeos NUVIX hardcodeados quedan dentro de ese parser.
-- **Auto-registro con aprobación**: tabla nueva `solicitudes_alta (club_id, dni, nombre, apellido, fecha_nacimiento, email, telefono, estado, revisado_por, created_at)` con RLS (insert sólo vía Edge Function pública `alta-socio` con slug y rate limit; lectura y resolución por secretaría/admin del club). Al aprobar se crea el socio y la cuenta con el mismo código que el importador. Se habilita por club con `clubs.config.auto_registro`.
+- **Auto-registro de socios: fuera de alcance, change posterior** (decisión 5). En este cambio el padrón se carga sólo con el importador. El flujo público de solicitud de alta con aprobación (y su tabla `solicitudes_alta`) se diseña en otro cambio.
 
 ### 6.4 Club demo y seed
 
-`supabase/seed.sql` pasa a crear dos clubes: `demo` (el "Club Demo" actual, con todos sus datos) y `demo-b` (mínimo: un usuario por rol y una fila por tabla), usados por la suite de aislamiento. Un club demo comercial (para mostrar el producto) se crea con `crear_club` + un script de datos ficticios, nunca con datos reales.
+`supabase/seed.sql` pasa a crear dos clubes: `demo` (el "Club Demo" actual, con todos sus datos) y `demo-b` (mínimo: un usuario por rol base y una fila por tabla), más una persona con membresía en los dos y un tutor con un menor en cada uno, usados por la suite de aislamiento. Un club demo comercial (para mostrar el producto) se crea con `crear_club` + un script de datos ficticios, nunca con datos reales.
+
+### 6.5 URL por club y dominio propio (decisión 6)
+
+**Un solo sitio, `elvestuario.com`, con path por club**: `elvestuario.com/c/<slug>/…` para todo lo que es de un club (página de entrada con nombre y logo, login con preselección del club, paneles web de staff, grilla pública de tenis invitados, registro de tutor, links de mails). El panel de plataforma vive en `elvestuario.com/plataforma`.
+
+- **Web (Next.js 16)**: las rutas de club pasan a un segmento `app/c/[slug]/…` que contiene los route groups actuales (`(subcomision)`, `(secretaria)`, …). El layout del segmento resuelve `club_publico(slug)` (404 si no existe o está inactivo) y, con sesión, compara con `get_club_id()` (§2.2): si la persona es miembro, fija ese club como activo; si no, 404 en las páginas privadas.
+- **Dominio propio del club = extra pago** (`modulos.codigo = 'dominio_propio'`, tipo extra). Tabla `club_dominios (dominio PK, club_id, principal, verificado_at)` en lugar de una columna `clubs.dominio_propio`: admite apex + `www`, guarda el estado de verificación y permite cambiar de dominio sin perder el anterior. El proxy de Next.js 16 (`proxy.ts`, antes `middleware.ts`) mira el host: si no es `elvestuario.com`, busca el dominio (RPC `club_por_dominio(host)`, cacheada con revalidación corta) y reescribe la request a `/c/<slug>/…`; un host desconocido responde 404.
+- **Vercel**: cada dominio propio se agrega al proyecto de la web (API de dominios de Vercel, desde la acción de `plataforma-admin`); el club configura su DNS (CNAME o A según Vercel) y el certificado lo emite Vercel. A confirmar al implementar: límite de dominios por proyecto del plan contratado.
+- **Auth con dominio propio**: las cookies de sesión son por host, así que la sesión de `elvestuario.com` no viaja al dominio del club (se inicia sesión de nuevo ahí); cada dominio tiene que estar en la lista de URLs de redirección de Supabase Auth (paso operativo de `docs/SETUP_INFRA.md`).
+- **Mails**: los links usan el dominio principal del club si tiene uno verificado; si no, `elvestuario.com/c/<slug>/…` (`siteUrl` de plataforma, §7.1). El remitente sigue siendo de la plataforma (§7.4); mails con dominio propio quedan fuera de alcance.
+- **App (deep links)**: scheme `elvestuario://c/<slug>/…` y universal links / app links sobre `https://elvestuario.com/c/<slug>/…` (archivos `apple-app-site-association` y `assetlinks.json` servidos por la web). Al abrir un link de club, si la persona es miembro, la app llama a `cambiar_club_activo()` y navega; si no, muestra la página pública del club o abre la web. Los dominios propios **no** se asocian a la app (los dominios asociados se fijan en el build); sus links abren la web.
 
 ## 7. Qué pasa de `CLUB_CONFIG`, feature flags y SQL hardcodeado a configuración por club
 
@@ -525,9 +633,9 @@ Desactivar un club (`clubs.activo = false`) hace que `get_club_id()` devuelva NU
 | `nombre` | `clubs.nombre` | |
 | `nombreCorto` | `clubs.nombre_corto` | |
 | `fundacion` | `club_branding.fundacion` | Personalización |
-| `siteUrl` | constante de plataforma (env) + `clubs.slug` para armar `https://<plataforma>/c/<slug>/…` | URLs de mails y de tenis invitados |
+| `siteUrl` | constante de plataforma (env, `https://elvestuario.com`) + `clubs.slug` para armar `/c/<slug>/…`, o el dominio principal de `club_dominios` si el club tiene el extra (§6.5) | URLs de mails, de tenis invitados y deep links |
 | `appScheme` | constante de plataforma | una sola app |
-| `syntheticEmailDomain` | constante de plataforma; el local-part incluye el club o el uuid de la persona (§5.2) | |
+| `syntheticEmailDomain` | constante de plataforma; local-part `u-<uuid>` por persona (§5.2) | independiente del número de socio y del club |
 | `contacto.email` | `clubs.config.contacto.email` | |
 | `contacto.whatsappSecretaria` | `clubs.config.contacto.whatsapp` | |
 | `contacto.whatsappLegible` | `clubs.config.contacto.whatsapp_legible` | |
@@ -541,7 +649,7 @@ Los tres archivos se reemplazan por: constantes de plataforma (lo global) + un `
 
 | Flag | Destino |
 |---|---|
-| `FEATURES.lesiones` (app y web) | módulo `lesiones` (`modulos.disponible = false` hasta decidir) |
+| `FEATURES.lesiones` (app y web) | módulo `lesiones` (`modulos.disponible = false`; fuera de alcance, decisión 3) |
 | `FEATURES.tenis` (app y web) | módulo `tenis` |
 | `FEATURES.turneroGimnasio` (app) | módulo `gimnasio_turnero` (requiere `gimnasio`) |
 | secret `FEATURE_LESIONES` (`notifications`) | `club_tiene_modulo('lesiones', club)` |
@@ -556,9 +664,9 @@ Los tres archivos se reemplazan por: constantes de plataforma (lo global) + un `
 | Servicio del deporte por nombre `so.nombre ILIKE '%<deporte>%'` | `socio_habilitado_deporte` | `servicios_opcionales.deporte text` (FK `deportes`) |
 | Servicios `'rugby'`/`'hockey'` por nombre exacto | `_deporte_de_servicio` | `servicios_opcionales.deporte` |
 | `'Cliente Gimnasio'` (categoría) | `agenda_socio`, `tenis_buscar_jugadores`, `tenis_es_socio_activo`, `socios-qr`, `aviso-inactividad-gimnasio` | `categorias_socio.es_cliente_gimnasio boolean` |
-| Servicio por rol `'%gimnasio%'`, `'%pileta%'`; `'gimnasio becado'` | `socios-qr` (`servicio-por-rol.ts`), `aviso-inactividad-gimnasio` | `servicios_opcionales.tipo` (`deporte` / `gimnasio` / `pileta` / `otro`) |
+| Servicio por rol `'%gimnasio%'`, `'%pileta%'`; `'gimnasio becado'` | `socios-qr` (`servicio-por-rol.ts`), `aviso-inactividad-gimnasio` | `servicios_opcionales.tipo` (`deporte` / `gimnasio` / `pileta` / `otro`) y `puestos_acceso.servicio_requerido_id` (§4.5): la regla es del puesto, no del rol |
 | Deportes `rugby`, `hockey`, `tenis` (CHECK y default `divisiones.deporte = 'rugby'`) | baseline | `deportes` + `club_deportes`; sin default |
-| `'tenis'` como deporte del gestor y `accesos.punto` | `es_gestor_tenis`, `tenis_perfil_gestor`, `tenis_checkin`, `tenis_audiencia_novedades`, `tenis_cargo_jugador` | sin cambio (valor de dominio del módulo) |
+| `'tenis'` como deporte del gestor y `accesos.punto` | `es_gestor_tenis`, `tenis_perfil_gestor`, `tenis_checkin`, `tenis_audiencia_novedades`, `tenis_cargo_jugador` | deporte del gestor: sin cambio (valor de dominio del módulo); `accesos.punto` → `accesos.puesto_id` (§4.5) |
 | Zona horaria `America/Argentina/Buenos_Aires` | `_destino_division_por_servicio`, `asignar_division_por_servicio`, `asignar_divisiones_pendientes`, `pase_de_temporada`, `reclamar_recordatorios_eventos`, `tenis_local`, `tenis_ts`; `recordatorio-deuda` | `clubs.zona_horaria` (helper `club_ahora(club)`) |
 | UTC−3 fijo | `gimnasio_ahora`, `gimnasio_procesar_faltas`; `_shared/accesosRango.ts`, `gimnasio-turnos*`, `tenisReglas.ts` (`-03:00`) | `clubs.zona_horaria` |
 | Edad 13 (tutor / dependientes) | `es_menor_de_13` | `club_parametros.edad_menor_tutor` (la función pasa a `es_menor_tutelado(fecha, club)`) |
@@ -567,11 +675,12 @@ Los tres archivos se reemplazan por: constantes de plataforma (lo global) + un `
 | 20 días de inactividad del gimnasio | `aviso-inactividad-gimnasio` | `club_parametros.dias_inactividad_gimnasio` |
 | Mapeos NUVIX | `_shared/parse-padron-socios.ts`, `_shared/parse-padron-servicios.ts` | quedan dentro de la integración NUVIX (§6.3) |
 | Roles que gestiona subcomisión | `guard_profile_role_update` | global (modelo de roles), filtrado por módulos del club (§4.2) |
-| Fecha ancla `'2026-11-22'`, texto `'Socio a designar'`, `accesos.punto = 'gimnasio'` | `tenis_horarios_guardar`, `tenis_nombre_persona`, `gimnasio_procesar_faltas` | sin cambio |
+| Fecha ancla `'2026-11-22'`, texto `'Socio a designar'` | `tenis_horarios_guardar`, `tenis_nombre_persona` | sin cambio |
+| `accesos.punto = 'gimnasio'` | `gimnasio_procesar_faltas` | accesos de puestos con `modulo = 'gimnasio'` (§4.5) |
 
 ### 7.4 Secrets por club
 
-`MERCADOPAGO_ACCESS_TOKEN` y `CLUB_EMAIL_FROM` dejan de ser secrets globales de Edge Functions: se guardan en Supabase Vault con nombre `club:<club_id>:<clave>` y los lee sólo `service_role` desde `club-scope.ts`. El remitente de mails pasa a ser de la plataforma con `Reply-To` del club, salvo que el club configure un dominio propio (fuera de alcance).
+`MERCADOPAGO_ACCESS_TOKEN` y `CLUB_EMAIL_FROM` dejan de ser secrets globales de Edge Functions: se guardan en Supabase Vault con nombre `club:<club_id>:<clave>` y los lee sólo `service_role` desde `club-scope.ts`. El remitente de mails pasa a ser de la plataforma con `Reply-To` del club, también cuando el club tiene dominio propio web (§6.5): mails con dominio propio quedan fuera de alcance.
 
 ## 8. Estrategia de migración
 
@@ -592,7 +701,7 @@ Orden de despliegue y rollback: la migración es una transacción (falla entera 
 |---|---|---|
 | Bucket `fichajes` sin políticas en `storage.objects` (la app sube con el cliente del usuario) | Hoy la subida falla por RLS; si se "arregla" abriendo el bucket se exponen documentos | **En este cambio**: políticas nuevas por club y por rol (manager/subcomisión/admin de la división), tarea 3.3 |
 | `socios_fotos_select` deja leer cualquier foto a cualquier `authenticated` | Fotos de socios visibles entre socios (y entre clubes) | **En este cambio**: prefijo de club + dueño o staff |
-| `protocolos_storage_select` abierto a todo `authenticated` | Documentos de protocolos visibles a todos | **En este cambio**: prefijo de club + rol; además el módulo `lesiones` está apagado |
+| `protocolos_storage_select` abierto a todo `authenticated` | Documentos de protocolos visibles a todos | **En este cambio** sólo se cierra: el bucket queda detrás de la condición de módulo `lesiones` (apagado). Corregir la política es requisito del cambio que habilite el módulo (fuera de alcance) |
 | 20 tablas con RLS y 0 políticas | No es una fuga (cerradas para `authenticated`), pero su seguridad depende 100 % de las funciones DEFINER y de `service_role` | **En este cambio**: restrictiva igual + estrategia S/U en todas sus funciones + tests de RPC |
 | 9 políticas `USING (true)` | Dentro de un club se mantiene; entre clubes, abierto | **En este cambio** el cruce entre clubes (R); revisar por rol en un cambio aparte |
 | Guards eximen `auth.uid() IS NULL` | `service_role` pasa sin control | **En este cambio**: chequeo de `club_id` antes de la exención; filtro manual en Edge Functions |
@@ -601,18 +710,31 @@ Orden de despliegue y rollback: la migración es una transacción (falla entera 
 ## 10. No objetivos
 
 - Design system **Pizarra** (sólo el dato `club_branding`).
-- Facturación del SaaS a los clubes (cobro de planes y extras, medios de pago de la plataforma).
+- Facturación del SaaS a los clubes (cobro de planes y extras, medios de pago de la plataforma); el extra `dominio_propio` se modela como módulo pero su cobro no.
 - Rediseño de Mercado Pago o de la integración con un banco.
-- Rol `lector` unificado (sólo se agrupa su gating en el extra `control_acceso`).
-- Dominio o subdominio propio por club, mails con dominio propio.
+- **Módulo lesiones** (decisión 3): no se diseñan lesiones por club ni catálogos de protocolos. `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas` y el bucket `protocolos` quedan como están (sin `club_id`), con sus 28 políticas sin cambio de texto, cerrados por la restrictiva de módulo con `modulos.disponible = false` para todos los clubes. Habilitarlo requiere otro cambio.
+- **Auto-registro de socios** (decisión 5): change posterior. No se crean `solicitudes_alta` ni la Edge Function `alta-socio`.
+- **Términos y condiciones por club** (decisión 2): sólo hay T&C de plataforma; un reglamento propio del club no se modela.
+- **Roles extra** (`colaborador`, `porteria`, `canchero`, `buffet`, `pileta`, `beneficios`, `cliente_gimnasio`, decisión 4): no forman parte de la base; se pueden sumar después como extras o módulos (§4.5). Tampoco se diseña el módulo de promociones que reemplazaría a `buffet`.
+- Subdominio por club; mails con dominio propio del club (el dominio propio web sí está, como extra, §6.5).
 - Portar los 24 scripts psql existentes a pgTAP (cambio aparte).
-- Decidir si el módulo lesiones se borra.
 
-## 11. Preguntas abiertas
+## 11. Decisiones tomadas (2026-11-28) y preguntas abiertas
 
-1. **#5 Identidad multi-club**: A, B o C (§5). Bloquea las tareas marcadas **[depende de #5]**.
-2. ¿Términos y condiciones por club, sólo de plataforma o ambos (§1.2)?
-3. ¿Los protocolos de lesión (`protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas`) quedan como catálogo de plataforma?
-4. ¿El reparto de roles por plan de `CLAUDE.md` es definitivo (en particular `buffet` y `beneficios`)?
-5. ¿El auto-registro de socios entra en este cambio o en uno posterior (la tabla `solicitudes_alta` es nueva)?
-6. ¿La URL pública por club es `/c/<slug>/…` (recomendado, un dominio) o subdominio por club?
+### 11.1 Decisiones tomadas
+
+| # | Tema | Decisión | Dónde se aplica |
+|---|---|---|---|
+| 1 | Identidad multi-club | **B**: persona global (`profiles` sin `club_id`) + `club_membresias`; club activo por sesión; cambio de club sin re-login | §2.1, §2.2, §2.3, §2.4, §5, §6.2, `specs/identidad-multi-club` |
+| 2 | Términos y condiciones | **Sólo de plataforma**: `terminos_versiones` sin `club_id`, aceptación por persona | §1.2, §1.4, §2.8, §6.2, `specs/onboarding-club` |
+| 3 | Lesiones | **Fuera de alcance por ahora**: tablas sin cambio, cerradas por el kill switch del módulo | §1.2, §2.3, §4.2, §4.3, §10, Anexo A (F), Anexo B |
+| 4 | Roles | **Sólo roles base** (`socio`, `tutor`, `admin`, `secretaria`, `subcomision`, `coordinador`, `entrenador`, `manager`, `lector`); `lector` único con `puestos_acceso`; el resto, extras futuros | §4.5, `specs/planes-modulos` |
+| 5 | Auto-registro de socios | **Posterior**: fuera de este cambio | §6.3, §10 |
+| 6 | URL | **Un sitio, `elvestuario.com/c/<slug>/…`**; dominio propio = extra pago (`club_dominios`) | §6.5, §7.1, `specs/onboarding-club` |
+
+### 11.2 Preguntas abiertas
+
+1. **Roles asumidos**: ¿se confirman `tutor` y `admin` del club como roles base (§4.5)? El diseño los asume.
+2. **Corrección de datos personales**: con la persona global, ¿secretaría puede corregir nombre o DNI de un socio (cambio visible en todos sus clubes, con auditoría) o sólo la persona y el soporte de plataforma (§2.3)?
+3. **Puesto del lector**: ¿alcanza un puesto fijo por membresía (recomendado, §4.5) o hace falta que un lector elija entre varios puestos al iniciar sesión?
+4. **Push con varios clubes**: ¿la persona recibe pushes de todos sus clubes (diseño actual, con `club_id` y nombre del club) o sólo del club activo en ese dispositivo?

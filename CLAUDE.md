@@ -134,14 +134,16 @@ Fase 3: documentación base (este archivo y `docs/`).
 
 Fase 4 (sólo diseño, sin implementar): change OpenSpec `openspec/changes/multi-tenant-base/` con propuesta, diseño, tareas, specs e inventario (73 tablas, 321 políticas, 176 funciones, 21 Edge Functions). Recomendaciones del diseño: tabla `clubs` + `club_id NOT NULL`, `get_club_id()` leyendo `profiles`, una política RESTRICTIVE de aislamiento por tabla, Storage con prefijo `<club_id>/`, `_shared/club-scope.ts` para las Edge Functions (todas usan `service_role`), planes y módulos en `planes` / `club_modulos`, tests de aislamiento con pgTAP.
 
-Decisiones pendientes del usuario (ver `design.md` §5 y §11):
+Decisiones tomadas el 2026-11-28 (detalle en `design.md` §11.1):
 
-1. Identidad multi-club: (A) una cuenta por club, (B) identidad global + membresías, (C) híbrido. Bloquea las tareas marcadas `[depende de #5]`.
-2. Términos y condiciones por club, de plataforma o ambos.
-3. Protocolos de lesiones como catálogo de plataforma o por club.
-4. Reparto final de roles por plan y catálogo de módulos (incluido el rol `lector`).
-5. Si el autoregistro de socios entra en este change.
-6. URL pública por club: `/c/<slug>` o subdominio.
+1. Identidad multi-club **B**: una identidad global por persona (`profiles` sin `club_id`) + `club_membresias`; club activo por sesión (`sesiones_club`), cambio de club sin re-login.
+2. Términos y condiciones **sólo de plataforma**.
+3. **Lesiones fuera de alcance** por ahora (módulo apagado para todos los clubes).
+4. **Roles base**: subcomisión, coordinador, entrenador, manager, secretaría, lector, socio (+ `tutor` y `admin` del club, asumidos). El resto (colaborador, porteria, canchero, buffet, pileta, beneficios, cliente gimnasio) queda como extra a futuro con valor agregado. **Un solo `lector`** con `puesto_id` (`puestos_acceso`): el puesto define modo de escaneo y servicio requerido.
+5. **Autoregistro de socios**: change posterior. El padrón se carga por import CSV genérico.
+6. **URL**: un solo sitio `elvestuario.com/c/<slug>/…`; dominio propio del club = extra pago (`club_dominios`).
+
+Preguntas abiertas (`design.md` §11.2): confirmar `tutor` y `admin` como base; quién corrige nombre/DNI de la persona global; un puesto fijo por lector o elegible; push de todos los clubes o sólo del activo.
 
 Documentación:
 

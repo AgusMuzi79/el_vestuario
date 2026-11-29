@@ -5,8 +5,13 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 - **R** = cubierta por la política RESTRICTIVE `<tabla>_aislamiento_club` (`club_id = (select get_club_id())` en USING y WITH CHECK). La acción de la columna anterior queda garantizada por R sin editar el texto de la política permisiva.
 - **H** = además usa helpers de rol que pasan a ser club-aware (`get_rol()`, `tiene_acceso_division()`, etc., `design.md` §2.4).
 - **T** = hoy es `USING (true)` (o equivalente): con R deja de ver otros clubes; sigue abierta sólo dentro del club.
-- **P** = tabla de plataforma (catálogo global, sin `club_id`): la política se conserva; la escritura `admin` pasa a `es_superadmin()` (decisión de `design.md` §1.4).
+- **P** = tabla o documento de plataforma (sin `club_id`): hoy sólo los términos y condiciones (`terminos_versiones`, bucket `legales/plataforma/…`); la escritura pasa a `es_superadmin()` (decisión 2, `design.md` §1.2).
 - **S** = Storage: restrictiva por bucket con `(storage.foldername(name))[1] = (select get_club_id())::text`; los chequeos de carpeta existentes se desplazan a `foldername[2]`.
+- **G** = tabla global por persona (identidad B, `design.md` §5): `profiles`, `push_tokens`, `terminos_aceptaciones`. No lleva `club_id` ni restrictiva de club; lo propio de la persona sigue igual y lo que ve el staff queda acotado a personas con membresía en el club activo (`es_miembro_del_club_activo()`). Las políticas de escritura de staff sobre `profiles` se reemplazan por políticas sobre `club_membresias`.
+- **F** = fuera de alcance (módulo lesiones no incluido todavía, decisión 3): `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas` y el bucket `protocolos`. El texto de la política no cambia y la tabla no recibe `club_id` en este cambio; para que no se filtren datos entre clubes, la tabla y el bucket quedan cerrados por la restrictiva de módulo (`club_tiene_modulo('lesiones')`, siempre falso con `modulos.disponible = false`). Antes de habilitar el módulo hace falta otro cambio que les agregue `club_id`.
+- **X** = la política sólo aplica a un rol extra que no forma parte del producto base (`colaborador`, `buffet`, `beneficios`; decisión 4, `design.md` §4.5). Se conserva sin efecto (el CHECK de roles base no permite esos roles) hasta que el extra que reintroduce el rol la reactive.
+
+> **Decisiones del 2026-11-28** (`design.md` §11). Las acciones de este anexo reflejan: identidad B (mecanismo G), términos sólo de plataforma (P), lesiones fuera de alcance (F) y roles base (X; `porteria` sale de las listas de rol y lo cubre `lector` con puesto). Cobertura: 242 políticas de `public` quedan cubiertas por R; 22 son G; 2 son P (`terminos_versiones`); 25 son F; las 30 de Storage son S (3 de ellas F y 2 S + P). Las 321 siguen listadas una por una.
 
 ## Resumen por tabla
 
@@ -82,14 +87,14 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 2 | `asistencias_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 3 | `asistencias_delete_subcomision` | DELETE | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
 | 4 | `asistencias_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 5 | `asistencias_insert_colaborador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
+| 5 | `asistencias_insert_colaborador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 6 | `asistencias_insert_entrenador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 7 | `asistencias_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 8 | `asistencias_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
+| 8 | `asistencias_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H + X |
 | 9 | `asistencias_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
 | 10 | `asistencias_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
 | 11 | `asistencias_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 12 | `asistencias_update_colaborador` | UPDATE | `get_rol`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 12 | `asistencias_update_colaborador` | UPDATE | `get_rol`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 13 | `asistencias_update_entrenador` | UPDATE | `get_rol`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
 ### `beneficios`
@@ -97,14 +102,14 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
 | 14 | `beneficios_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 15 | `beneficios_delete_rol_beneficios` | DELETE | `tiene_rol_beneficios` | USING `club_id = get_club_id()` | R + H |
+| 15 | `beneficios_delete_rol_beneficios` | DELETE | `tiene_rol_beneficios` | USING `club_id = get_club_id()` | R + H + X |
 | 16 | `beneficios_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 17 | `beneficios_insert_rol_beneficios` | INSERT | `tiene_rol_beneficios` | WITH CHECK `club_id = get_club_id()` | R + H |
+| 17 | `beneficios_insert_rol_beneficios` | INSERT | `tiene_rol_beneficios` | WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 18 | `beneficios_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 19 | `beneficios_select_rol_beneficios` | SELECT | `tiene_rol_beneficios` | USING `club_id = get_club_id()` | R + H |
+| 19 | `beneficios_select_rol_beneficios` | SELECT | `tiene_rol_beneficios` | USING `club_id = get_club_id()` | R + H + X |
 | 20 | `beneficios_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 21 | `beneficios_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 22 | `beneficios_update_rol_beneficios` | UPDATE | `tiene_rol_beneficios` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 22 | `beneficios_update_rol_beneficios` | UPDATE | `tiene_rol_beneficios` | USING y WITH CHECK `club_id = get_club_id()` | R + H + X |
 
 ### `categorias_socio`
 
@@ -211,11 +216,11 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 76 | `eventos_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 77 | `eventos_delete_subcomision` | DELETE | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
 | 78 | `eventos_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 79 | `eventos_insert_colaborador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
+| 79 | `eventos_insert_colaborador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 80 | `eventos_insert_coordinador_subcomision` | INSERT | `get_rol`, `tiene_acceso_deporte`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 81 | `eventos_insert_entrenador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 82 | `eventos_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 83 | `eventos_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
+| 83 | `eventos_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H + X |
 | 84 | `eventos_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
 | 85 | `eventos_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 86 | `eventos_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
@@ -274,44 +279,44 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 117 | `gimnasio_staff_select_config` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 117 | `gimnasio_staff_select_config` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `gimnasio_faltas_eventos`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 118 | `gimnasio_staff_select_faltas_eventos` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 118 | `gimnasio_staff_select_faltas_eventos` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `gimnasio_franjas`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 119 | `gimnasio_staff_select_franjas` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 119 | `gimnasio_staff_select_franjas` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `gimnasio_franjas_excepciones`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 120 | `gimnasio_staff_select_excepciones` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 120 | `gimnasio_staff_select_excepciones` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `gimnasio_reservas`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 121 | `gimnasio_staff_select_reservas` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 121 | `gimnasio_staff_select_reservas` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `gimnasio_turnos_fijos`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 122 | `gimnasio_staff_select_turnos_fijos` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 122 | `gimnasio_staff_select_turnos_fijos` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `porteria` sale de la lista: lo cubre `lector` con puesto del módulo gimnasio | R + H |
 
 ### `grtp_etapas`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 123 | `grtp_etapas_admin_all` | ALL | `get_rol` | política de plataforma (sin club) | P |
-| 124 | `grtp_etapas_select_all` | SELECT | — | política de plataforma (sin club) | P |
+| 123 | `grtp_etapas_admin_all` | ALL | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 124 | `grtp_etapas_select_all` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `importaciones_deuda`
 
@@ -356,7 +361,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 141 | `jugadores_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 142 | `jugadores_insert_manager` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 143 | `jugadores_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 144 | `jugadores_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
+| 144 | `jugadores_select_colaborador` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H + X |
 | 145 | `jugadores_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
 | 146 | `jugadores_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
 | 147 | `jugadores_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
@@ -367,16 +372,16 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 150 | `lesiones_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 151 | `lesiones_delete_subcomision` | DELETE | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
-| 152 | `lesiones_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 153 | `lesiones_insert_entrenador` | INSERT | `get_rol`, `tiene_acceso_division` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 154 | `lesiones_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 155 | `lesiones_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
-| 156 | `lesiones_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
-| 157 | `lesiones_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 158 | `lesiones_update_entrenador` | UPDATE | `get_rol`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 159 | `lesiones_update_subcomision` | UPDATE | `get_rol`, `tiene_acceso_deporte` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 150 | `lesiones_delete_admin` | DELETE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 151 | `lesiones_delete_subcomision` | DELETE | `get_rol`, `tiene_acceso_deporte` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 152 | `lesiones_insert_admin` | INSERT | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 153 | `lesiones_insert_entrenador` | INSERT | `get_rol`, `tiene_acceso_division` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 154 | `lesiones_select_admin` | SELECT | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 155 | `lesiones_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 156 | `lesiones_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 157 | `lesiones_update_admin` | UPDATE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 158 | `lesiones_update_entrenador` | UPDATE | `get_rol`, `tiene_acceso_division` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 159 | `lesiones_update_subcomision` | UPDATE | `get_rol`, `tiene_acceso_deporte` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `mesa_jugadores`
 
@@ -411,17 +416,17 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 179 | `noticias_delete_buffet_own` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 179 | `noticias_delete_buffet_own` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H + X |
 | 180 | `noticias_delete_staff` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 181 | `noticias_insert_buffet` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
+| 181 | `noticias_insert_buffet` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 182 | `noticias_insert_secretaria` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 183 | `noticias_insert_staff` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 184 | `noticias_select_buffet_own` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 184 | `noticias_select_buffet_own` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H + X |
 | 185 | `noticias_select_cuerpo_tecnico` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 186 | `noticias_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 187 | `noticias_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 188 | `noticias_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 189 | `noticias_update_buffet_own` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 189 | `noticias_update_buffet_own` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 190 | `noticias_update_staff` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
 ### `notificaciones`
@@ -479,63 +484,63 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 222 | `profiles_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 223 | `profiles_delete_subcomision` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 224 | `profiles_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 225 | `profiles_select_own` | SELECT | — | USING `club_id = get_club_id()` | R |
-| 226 | `profiles_select_secretaria` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 227 | `profiles_select_subcomision` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 228 | `profiles_select_titular_de_menor13` | SELECT | `dependientes_menores_13_ids` | USING `club_id = get_club_id()` | R + H |
-| 229 | `profiles_select_tutor_de_menor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
-| 230 | `profiles_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 231 | `profiles_update_own` | UPDATE | — | USING y WITH CHECK `club_id = get_club_id()` | R |
-| 232 | `profiles_update_subcomision` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 222 | `profiles_delete_admin` | DELETE | `get_rol` | reemplazada: borrar a una persona no es operación de club; el staff da de baja la membresía (`club_membresias`, DELETE o `activa = false`) | G |
+| 223 | `profiles_delete_subcomision` | DELETE | `get_rol` | reemplazada: borrar a una persona no es operación de club; el staff da de baja la membresía (`club_membresias`, DELETE o `activa = false`) | G |
+| 224 | `profiles_select_admin` | SELECT | `get_rol` | restrictiva `profiles_visibles_en_club` (`id = auth.uid() or es_miembro_del_club_activo(id)`); rol de la membresía activa | G + H |
+| 225 | `profiles_select_own` | SELECT | — | sin cambio: la persona ve su perfil global | G |
+| 226 | `profiles_select_secretaria` | SELECT | `get_rol` | restrictiva `profiles_visibles_en_club`; rol de la membresía activa; `porteria` sale de la lista (rol extra; el lector escanea vía `socios-qr`) | G + H |
+| 227 | `profiles_select_subcomision` | SELECT | `get_rol` | restrictiva `profiles_visibles_en_club`; rol de la membresía activa | G + H |
+| 228 | `profiles_select_titular_de_menor13` | SELECT | `dependientes_menores_13_ids` | restrictiva `profiles_visibles_en_club`; `dependientes_menores_13_ids()` del club activo | G + H |
+| 229 | `profiles_select_tutor_de_menor` | SELECT | `get_rol`, `tutor_menores_ids` | restrictiva `profiles_visibles_en_club`; `tutor_menores_ids()` del club activo | G + H |
+| 230 | `profiles_update_admin` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global | G |
+| 231 | `profiles_update_own` | UPDATE | — | sin cambio de club: la persona edita sus datos personales; `rol`/`roles`/`divisiones`/`deporte` ya no están en `profiles` | G |
+| 232 | `profiles_update_subcomision` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global | G |
 
 ### `protocolo_alertas`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 233 | `protocolo_alertas_admin_all` | ALL | `get_rol` | política de plataforma (sin club) | P |
-| 234 | `protocolo_alertas_select_all` | SELECT | — | política de plataforma (sin club) | P |
+| 233 | `protocolo_alertas_admin_all` | ALL | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 234 | `protocolo_alertas_select_all` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `protocolo_pasos`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 235 | `protocolo_pasos_admin_all` | ALL | `get_rol` | política de plataforma (sin club) | P |
-| 236 | `protocolo_pasos_select_all` | SELECT | — | política de plataforma (sin club) | P |
+| 235 | `protocolo_pasos_admin_all` | ALL | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 236 | `protocolo_pasos_select_all` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `protocolos`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 237 | `protocolos_delete_admin` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 238 | `protocolos_delete_subcomision` | DELETE | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 239 | `protocolos_insert_admin` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 240 | `protocolos_insert_subcomision` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
-| 241 | `protocolos_select_all` | SELECT | — | USING `club_id = get_club_id()` | R + T |
-| 242 | `protocolos_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
-| 243 | `protocolos_update_subcomision` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 237 | `protocolos_delete_admin` | DELETE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 238 | `protocolos_delete_subcomision` | DELETE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 239 | `protocolos_insert_admin` | INSERT | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 240 | `protocolos_insert_subcomision` | INSERT | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 241 | `protocolos_select_all` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 242 | `protocolos_update_admin` | UPDATE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 243 | `protocolos_update_subcomision` | UPDATE | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `protocolos_lesion`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 244 | `protocolos_lesion_admin_all` | ALL | `get_rol` | política de plataforma (sin club) | P |
-| 245 | `protocolos_lesion_select_all` | SELECT | — | política de plataforma (sin club) | P |
+| 244 | `protocolos_lesion_admin_all` | ALL | `get_rol` | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 245 | `protocolos_lesion_select_all` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### `push_tokens`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 246 | `push_tokens_delete_admin` | DELETE | `get_rol` | ya derivado vía FK (usuario propio); revisar con §8 | R + H |
-| 247 | `push_tokens_delete_own` | DELETE | — | ya derivado vía FK (usuario propio); revisar con §8 | R |
-| 248 | `push_tokens_insert_admin` | INSERT | `get_rol` | ya derivado vía FK (usuario propio); revisar con §8 | R + H |
-| 249 | `push_tokens_insert_own` | INSERT | — | ya derivado vía FK (usuario propio); revisar con §8 | R |
-| 250 | `push_tokens_select_admin` | SELECT | `get_rol` | ya derivado vía FK (usuario propio); revisar con §8 | R + H |
-| 251 | `push_tokens_select_own` | SELECT | — | ya derivado vía FK (usuario propio); revisar con §8 | R |
-| 252 | `push_tokens_update_admin` | UPDATE | `get_rol` | ya derivado vía FK (usuario propio); revisar con §8 | R + H |
-| 253 | `push_tokens_update_own` | UPDATE | — | ya derivado vía FK (usuario propio); revisar con §8 | R |
+| 246 | `push_tokens_delete_admin` | DELETE | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
+| 247 | `push_tokens_delete_own` | DELETE | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 248 | `push_tokens_insert_admin` | INSERT | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
+| 249 | `push_tokens_insert_own` | INSERT | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 250 | `push_tokens_select_admin` | SELECT | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
+| 251 | `push_tokens_select_own` | SELECT | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 252 | `push_tokens_update_admin` | UPDATE | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
+| 253 | `push_tokens_update_own` | UPDATE | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
 
 ### `reconciliaciones_socios`
 
@@ -607,16 +612,16 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 285 | `terminos_aceptaciones_insert_own` | INSERT | — | WITH CHECK `club_id = get_club_id()` | R |
-| 286 | `terminos_aceptaciones_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 287 | `terminos_aceptaciones_select_own` | SELECT | — | USING `club_id = get_club_id()` | R |
+| 285 | `terminos_aceptaciones_insert_own` | INSERT | — | aceptación por persona (T&C de plataforma): sin cambio | G |
+| 286 | `terminos_aceptaciones_select_admin` | SELECT | `get_rol` | admin del club ve sólo aceptaciones de personas con membresía en su club (`es_miembro_del_club_activo(profile_id)`) | G + H |
+| 287 | `terminos_aceptaciones_select_own` | SELECT | — | aceptación por persona (T&C de plataforma): sin cambio | G |
 
 ### `terminos_versiones`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 288 | `terminos_versiones_select_authenticated` | SELECT | — | USING `club_id = get_club_id()` | R + T |
-| 289 | `terminos_versiones_write_admin` | ALL | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
+| 288 | `terminos_versiones_select_authenticated` | SELECT | — | T&C de plataforma: lectura global para `authenticated`, sin club | P + T |
+| 289 | `terminos_versiones_write_admin` | ALL | `get_rol` | T&C de plataforma: escritura sólo `es_superadmin()` | P |
 
 ### `tutores_menores`
 
@@ -632,13 +637,13 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
 | 292 | `beneficios_storage_delete_admin` | DELETE | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 293 | `beneficios_storage_delete_rol_beneficios` | DELETE | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
+| 293 | `beneficios_storage_delete_rol_beneficios` | DELETE | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H + X |
 | 294 | `beneficios_storage_insert_admin` | INSERT | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 295 | `beneficios_storage_insert_rol_beneficios` | INSERT | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
+| 295 | `beneficios_storage_insert_rol_beneficios` | INSERT | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H + X |
 | 296 | `beneficios_storage_select_admin` | SELECT | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 297 | `beneficios_storage_select_rol_beneficios` | SELECT | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
+| 297 | `beneficios_storage_select_rol_beneficios` | SELECT | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H + X |
 | 298 | `beneficios_storage_update_admin` | UPDATE | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 299 | `beneficios_storage_update_rol_beneficios` | UPDATE | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
+| 299 | `beneficios_storage_update_rol_beneficios` | UPDATE | `tiene_rol_beneficios` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H + X |
 
 ### Bucket `comprobantes`
 
@@ -655,16 +660,16 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 306 | `legales_delete_admin` | DELETE | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 307 | `legales_insert_admin` | INSERT | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
+| 306 | `legales_delete_admin` | DELETE | `get_rol` | T&C de plataforma: sólo `es_superadmin()` y sólo bajo `plataforma/…`; el bucket queda fuera de la restrictiva por club | S + P |
+| 307 | `legales_insert_admin` | INSERT | `get_rol` | T&C de plataforma: sólo `es_superadmin()` y sólo bajo `plataforma/…`; el bucket queda fuera de la restrictiva por club | S + P |
 
 ### Bucket `noticias-imagenes`
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 308 | `noticias_imagenes_delete_buffet` | DELETE | `get_rol` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
+| 308 | `noticias_imagenes_delete_buffet` | DELETE | `get_rol` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H + X |
 | 309 | `noticias_imagenes_delete_staff` | DELETE | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 310 | `noticias_imagenes_insert_buffet` | INSERT | `get_rol` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
+| 310 | `noticias_imagenes_insert_buffet` | INSERT | `get_rol` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H + X |
 | 311 | `noticias_imagenes_insert_staff` | INSERT | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
 | 312 | `noticias_imagenes_update_staff` | UPDATE | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
 
@@ -672,9 +677,9 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 313 | `protocolos_storage_delete` | DELETE | — | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S |
-| 314 | `protocolos_storage_insert` | INSERT | — | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S |
-| 315 | `protocolos_storage_select` | SELECT | — | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S |
+| 313 | `protocolos_storage_delete` | DELETE | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 314 | `protocolos_storage_insert` | INSERT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
+| 315 | `protocolos_storage_select` | SELECT | — | fuera de alcance (módulo lesiones no incluido todavía): texto sin cambio; tabla cerrada por la restrictiva `<tabla>_modulo` con `club_tiene_modulo('lesiones')` (falso: `modulos.disponible = false`) | F |
 
 ### Bucket `socios-fotos`
 
@@ -695,5 +700,9 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 ### Tablas con RLS y 0 políticas (20)
 
 No figuran arriba porque no tienen políticas. Reciben igual la restrictiva R (sin permisivas siguen cerradas para `authenticated`) y su filtro real vive en las funciones DEFINER y Edge Functions que las tocan (Anexo B, `design.md` §3): `division_automatica_config`, `recordatorio_eventos_envios`, `recupero_intentos` (global), `socios_secrets` (derivada), `tenis_avisos_gestores`, `tenis_avisos_jugadores`, `tenis_bloques`, `tenis_canchas`, `tenis_cobros_ajustes`, `tenis_config`, `tenis_horarios`, `tenis_infracciones`, `tenis_invitados`, `tenis_invitados_intentos` (global), `tenis_novedades`, `tenis_reserva_jugadores`, `tenis_reservas`, `tenis_reservas_historial`, `tenis_suspensiones`, `tutor_verificaciones`.
+
+### Tablas nuevas de este cambio
+
+No están en el inventario (no existen en el baseline) y no cuentan en las 321: `club_membresias` (restrictiva de club + políticas de staff que reemplazan a las de escritura de `profiles`), `puestos_acceso` (restrictiva de club; escritura admin/secretaría), `sesiones_club` (sin políticas, sólo DEFINER) y las de tenancy y planes (`design.md` §1.1, §4.1).
 
 Total: 291 en `public` + 30 en `storage.objects` = 321.

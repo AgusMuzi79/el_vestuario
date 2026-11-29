@@ -1,6 +1,6 @@
 # Delta spec: tenancy
 
-> Capability nueva del cambio `multi-tenant-base`. Diseño en `../../design.md` §1, §2.1–2.2 y §7.
+> Capability nueva del cambio `multi-tenant-base`. Diseño en `../../design.md` §1, §2.1–2.2, §5 y §7.
 
 ## ADDED Requirements
 
@@ -18,7 +18,7 @@ El sistema SHALL tener una tabla `clubs` con `id`, `slug` único (minúsculas, d
 
 ### Requirement: Columna club_id en todas las tablas de negocio
 
-Las 65 tablas de negocio clasificadas como raíz o hijo en `design.md` §1.2 MUST tener `club_id uuid NOT NULL` con FK a `clubs`. Las únicas tablas de `public` sin `club_id` MUST ser las 6 de plataforma (`grtp_etapas`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `recupero_intentos`, `tenis_invitados_intentos`) y las 2 derivadas (`push_tokens`, `socios_secrets`), más las tablas de tenancy y catálogos de plataforma nuevas.
+Las 60 tablas de negocio clasificadas como raíz (32) o hijo (28) en `design.md` §1.2 MUST tener `club_id uuid NOT NULL` con FK a `clubs`. Las únicas tablas del baseline sin `club_id` MUST ser las 3 globales por persona (`profiles`, `push_tokens`, `terminos_aceptaciones`), la derivada `socios_secrets`, las 3 de plataforma (`terminos_versiones`, `recupero_intentos`, `tenis_invitados_intentos`) y las 6 del módulo lesiones, fuera de alcance (`lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas`), más las tablas de tenancy y catálogos de plataforma nuevas.
 
 #### Scenario: Insert de usuario sin club explícito
 - **WHEN** un usuario autenticado del club A inserta una fila en una tabla raíz sin mandar `club_id`
@@ -31,6 +31,10 @@ Las 65 tablas de negocio clasificadas como raíz o hijo en `design.md` §1.2 MUS
 #### Scenario: Hijo hereda el club del padre
 - **WHEN** se inserta una fila en una tabla hijo (por ejemplo `equipos`) sin `club_id`
 - **THEN** el trigger copia el `club_id` del padre (`divisiones`)
+
+#### Scenario: Tablas del módulo lesiones
+- **WHEN** un usuario de cualquier club consulta `lesiones` o `protocolos`
+- **THEN** no obtiene filas, porque la restrictiva de módulo es falsa con `modulos.disponible = false` para `lesiones`
 
 ### Requirement: Integridad referencial por club
 
@@ -58,7 +62,7 @@ Las unicidades listadas como seguras en `design.md` §1.4 MUST incluir `club_id`
 
 ### Requirement: Helper get_club_id
 
-El sistema SHALL exponer `get_club_id()` como única fuente del club del llamador en SQL. MUST devolver NULL cuando no hay usuario, cuando el usuario no tiene club o cuando su club está inactivo. Las políticas MUST invocarlo como `(select get_club_id())`.
+El sistema SHALL exponer `get_club_id()` como única fuente del club del llamador en SQL: el club activo de la sesión (`sesiones_club` por `session_id` del JWT), validado contra una membresía activa en cada sentencia (`design.md` §2.1–2.2). MUST devolver NULL cuando no hay usuario, cuando la sesión no tiene club activo, cuando la membresía no está activa o cuando el club está inactivo. Las políticas MUST invocarlo como `(select get_club_id())`.
 
 #### Scenario: Usuario sin club
 - **WHEN** un usuario autenticado sin club consulta cualquier tabla con `club_id`
@@ -66,7 +70,7 @@ El sistema SHALL exponer `get_club_id()` como única fuente del club del llamado
 
 #### Scenario: Club desactivado
 - **WHEN** `clubs.activo` pasa a `false`
-- **THEN** `get_club_id()` devuelve NULL para los usuarios de ese club y no ven datos
+- **THEN** `get_club_id()` devuelve NULL para las sesiones con ese club activo y no ven datos
 
 ### Requirement: Configuración por club en vez de código
 

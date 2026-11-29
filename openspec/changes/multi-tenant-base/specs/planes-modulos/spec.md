@@ -1,6 +1,6 @@
 # Delta spec: planes-modulos
 
-> Capability nueva del cambio `multi-tenant-base`. Diseño en `../../design.md` §4 y §7.2.
+> Capability nueva del cambio `multi-tenant-base`. Diseño en `../../design.md` §4 (incluye §4.5, roles base y `lector`) y §7.2.
 
 ## ADDED Requirements
 
@@ -18,7 +18,7 @@ El sistema SHALL tener `planes` (`socio`, `gestion`, `club_completo`), `modulos`
 
 #### Scenario: Kill switch de plataforma
 - **WHEN** `modulos.disponible` es falso para `lesiones`
-- **THEN** ningún club lo tiene efectivo aunque tenga un override
+- **THEN** ningún club lo tiene efectivo aunque tenga un override, y las tablas y el bucket del módulo (fuera de alcance en este cambio) quedan cerrados para todos los clubes
 
 ### Requirement: Enforcement en el servidor
 
@@ -32,13 +32,41 @@ Los módulos MUST exigirse en la base y en las Edge Functions, no sólo en la UI
 - **WHEN** un club apaga `beneficios` y lo vuelve a prender
 - **THEN** sus beneficios siguen ahí y vuelven a verse
 
-### Requirement: Roles según módulos
+### Requirement: Roles del producto base
 
-La asignación de roles MUST rechazar roles cuyo módulo el club no tiene (por ejemplo `entrenador` sin `cuerpo_tecnico`, `canchero` sin `control_acceso`).
+Las membresías MUST admitir sólo los roles base: `socio`, `tutor`, `admin` (del club), `secretaria`, `subcomision`, `coordinador`, `entrenador`, `manager` y `lector` (`tutor` y `admin` asumidos, a confirmar por el usuario). La asignación de roles MUST rechazar además los roles cuyo plan o módulo el club no tiene: `secretaria` requiere `secretaria` (plan Gestión); `subcomision`, `coordinador`, `entrenador` y `manager` requieren `cuerpo_tecnico` (Club completo); `lector` requiere el extra `control_acceso`. Los roles actuales `colaborador`, `porteria`, `canchero`, `buffet`, `pileta`, `beneficios` y `cliente_gimnasio` MUST NOT poder asignarse en la base (son extras futuros).
 
 #### Scenario: Rol sin módulo
 - **WHEN** una subcomisión intenta asignar `entrenador` en un club con plan `gestion`
-- **THEN** `admin-usuarios` y el guard de roles lo rechazan
+- **THEN** `admin-usuarios` y el guard de membresías lo rechazan
+
+#### Scenario: Rol fuera de la base
+- **WHEN** un admin intenta asignar el rol `buffet` o `canchero`
+- **THEN** el CHECK de roles de `club_membresias` rechaza la escritura
+
+#### Scenario: Lector sin el extra
+- **WHEN** un club sin `control_acceso` intenta crear una membresía `lector`
+- **THEN** la asignación se rechaza
+
+### Requirement: Lector atado a un puesto de acceso
+
+Cada club MUST poder definir puestos de acceso (`puestos_acceso`: nombre, modo `autoservicio` con cámara frontal o `atendido` con cámara trasera, servicio requerido opcional, módulo opcional, activo). Toda membresía con rol `lector` MUST tener un `puesto_id` de un puesto del mismo club. `socios-qr` MUST validar cada carnet con la regla del puesto (socio del club, activo y con el servicio requerido si el puesto lo pide) y MUST registrar el acceso con `puesto_id`.
+
+#### Scenario: Puesto con servicio requerido
+- **WHEN** un lector de un puesto que requiere el servicio Pileta escanea el carnet de un socio sin ese servicio
+- **THEN** el acceso se deniega por falta de servicio y queda registrado con el `puesto_id`
+
+#### Scenario: Modo de cámara del puesto
+- **WHEN** un lector de un puesto `autoservicio` abre el escáner
+- **THEN** la app usa la cámara frontal
+
+#### Scenario: Puesto de otro club
+- **WHEN** se intenta asignar a una membresía `lector` del club A un puesto del club B
+- **THEN** la FK compuesta lo rechaza
+
+#### Scenario: Check-in de tenis sin rol canchero
+- **WHEN** un lector con puesto del módulo `tenis` hace el check-in de una reserva en un club con `tenis`
+- **THEN** el check-in se acepta (la función del módulo reemplaza al rol `canchero`)
 
 ### Requirement: Gating en app y web sin flags globales
 

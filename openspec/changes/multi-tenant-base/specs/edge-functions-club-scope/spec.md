@@ -6,7 +6,7 @@
 
 ### Requirement: Resolución del club en cada Edge Function
 
-Cada una de las 21 Edge Functions (`actualizar-mi-mail`, `admin-socios`, `admin-usuarios`, `aviso-inactividad-gimnasio`, `gimnasio-turnos`, `gimnasio-turnos-admin`, `gimnasio-turnos-fijos`, `importar-deuda`, `importar-servicios`, `importar-socios`, `login-dni`, `notifications`, `recordatorio-debito`, `recordatorio-deuda`, `recordatorio-eventos`, `registro-tutor`, `socios-pagos`, `socios-qr`, `tenis-cron`, `tenis-gestion`, `tenis-invitados`) MUST resolver el club antes de tocar la base, por la vía de `design.md` §3.1: JWT del usuario, iteración de clubes (cron), slug del club (flujos públicos), token de la fila o metadata verificada del webhook.
+Cada una de las 21 Edge Functions (`actualizar-mi-mail`, `admin-socios`, `admin-usuarios`, `aviso-inactividad-gimnasio`, `gimnasio-turnos`, `gimnasio-turnos-admin`, `gimnasio-turnos-fijos`, `importar-deuda`, `importar-servicios`, `importar-socios`, `login-dni`, `notifications`, `recordatorio-debito`, `recordatorio-deuda`, `recordatorio-eventos`, `registro-tutor`, `socios-pagos`, `socios-qr`, `tenis-cron`, `tenis-gestion`, `tenis-invitados`) MUST resolver el club antes de tocar la base, por la vía de `design.md` §3.1: JWT del usuario (club activo de esa sesión validado contra su membresía), iteración de clubes (cron), slug del club (flujos públicos), token de la fila o metadata verificada del webhook. `login-dni` y `actualizar-mi-mail` actúan sobre la persona global y no resuelven club.
 
 #### Scenario: Usuario pide datos de otro club
 - **WHEN** una secretaria del club A llama a `admin-socios` con el id de un socio del club B
@@ -50,7 +50,7 @@ Los crons MUST procesar cada club activo con el módulo requerido por separado, 
 
 ### Requirement: Escáner de carnets del club
 
-`socios-qr` MUST validar un carnet sólo contra socios del club del lector.
+`socios-qr` MUST validar un carnet sólo contra socios del club del lector, con la regla del puesto de acceso del lector (`puestos_acceso`) y no con una regla por rol.
 
 #### Scenario: Carnet de otro club
 - **WHEN** un lector del club A escanea un carnet válido del club B

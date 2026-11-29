@@ -6,10 +6,10 @@
 
 ### Requirement: Política restrictiva de aislamiento por tabla
 
-Toda tabla de `public` con `club_id` MUST tener exactamente una política RESTRICTIVE `<tabla>_aislamiento_club` para `authenticated` y `anon`, con `club_id = (select get_club_id())` en USING y WITH CHECK. Las 291 políticas permisivas de `public` listadas en el Anexo A MUST quedar cubiertas por ella.
+Toda tabla de `public` con `club_id` MUST tener exactamente una política RESTRICTIVE `<tabla>_aislamiento_club` para `authenticated` y `anon`, con `club_id = (select get_club_id())` en USING y WITH CHECK. Las 242 políticas permisivas de `public` marcadas R en el Anexo A MUST quedar cubiertas por ella; las demás tienen la acción del Anexo A (G, P, F).
 
 #### Scenario: Lectura entre clubes
-- **WHEN** un usuario del club A, con cualquiera de los 15 roles, consulta cualquier tabla con `club_id`
+- **WHEN** un usuario del club A, con cualquiera de los 9 roles base, consulta cualquier tabla con `club_id`
 - **THEN** no obtiene ninguna fila con `club_id` del club B
 
 #### Scenario: Escritura entre clubes
@@ -22,19 +22,31 @@ Toda tabla de `public` con `club_id` MUST tener exactamente una política RESTRI
 
 ### Requirement: Políticas abiertas acotadas al club
 
-Las 9 políticas `USING (true)` del inventario MUST dar acceso sólo a filas del club del llamador; las de las 4 tablas de plataforma MUST seguir siendo globales en lectura, con escritura sólo para super-admin.
+Las políticas `USING (true)` de tablas con `club_id` MUST dar acceso sólo a filas del club del llamador; `terminos_versiones` (T&C de plataforma) MUST seguir siendo global en lectura, con escritura sólo para super-admin; las de las 6 tablas del módulo lesiones MUST quedar cerradas por la restrictiva de módulo.
 
 #### Scenario: Categorías de otro club
 - **WHEN** un socio del club A lee `categorias_socio`
 - **THEN** ve sólo las categorías del club A
 
 #### Scenario: Catálogo de plataforma
-- **WHEN** un admin de club intenta modificar `grtp_etapas`
+- **WHEN** un admin de club intenta publicar una versión en `terminos_versiones`
 - **THEN** la política lo rechaza porque no es super-admin
+
+### Requirement: Perfiles globales visibles sólo dentro del club
+
+`profiles` (global, sin `club_id`) MUST tener una política RESTRICTIVE que deje ver a una persona sólo a ella misma o a usuarios del club activo en el que esa persona tiene o tuvo membresía. El staff MUST editar roles, divisiones, deporte, puesto y estado en `club_membresias`, no en `profiles`. `push_tokens` y `terminos_aceptaciones` MUST seguir el mismo criterio para las políticas de staff.
+
+#### Scenario: Perfil de una persona de otro club
+- **WHEN** un admin del club A consulta el perfil de una persona que sólo es miembro del club B
+- **THEN** no obtiene la fila
+
+#### Scenario: Staff intenta editar el perfil global
+- **WHEN** la subcomisión del club A intenta actualizar `profiles` de un miembro
+- **THEN** la base lo rechaza; el cambio de roles se hace en su membresía de A
 
 ### Requirement: Helpers de rol del club activo
 
-`get_rol()`, `get_socio_id()`, `tiene_acceso_division()`, `tiene_acceso_deporte()`, `deportes_del_usuario()`, `tiene_rol_beneficios()`, `es_gestor_tenis()`, `tenis_perfil_gestor()`, `es_canchero()`, `tenis_perfil_staff()`, `tutor_menores_ids()`, `dependientes_menores_13_ids()` y `get_deporte_subcomision()` MUST resolver contra el club activo del llamador.
+`get_rol()`, `get_socio_id()`, `tiene_acceso_division()`, `tiene_acceso_deporte()`, `deportes_del_usuario()`, `tiene_rol_beneficios()`, `es_gestor_tenis()`, `tenis_perfil_gestor()`, `es_canchero()`, `tenis_perfil_staff()`, `tutor_menores_ids()`, `dependientes_menores_13_ids()` y `get_deporte_subcomision()` MUST resolver contra la membresía activa del llamador en el club activo de su sesión. Sin rol `canchero`, `es_canchero()` y `tenis_perfil_staff()` MUST reconocer al lector con puesto del módulo `tenis`.
 
 #### Scenario: División de otro club
 - **WHEN** un entrenador del club A consulta `tiene_acceso_division` con una división del club B
@@ -58,7 +70,7 @@ Cada una de las 150 funciones SECURITY DEFINER MUST aplicar la estrategia del An
 
 ### Requirement: club_id inmutable
 
-Ninguna fila MUST poder cambiar de club. Un trigger `BEFORE UPDATE OF club_id` MUST rechazar el cambio para cualquier rol, incluido `service_role`, y los 6 guards anti-escalada MUST chequearlo antes de eximir `auth.uid() IS NULL`.
+Ninguna fila MUST poder cambiar de club. Un trigger `BEFORE UPDATE OF club_id` MUST rechazar el cambio para cualquier rol, incluido `service_role`, y los guards anti-escalada MUST chequearlo antes de eximir `auth.uid() IS NULL`. El guard de roles MUST aplicarse a `club_membresias`.
 
 #### Scenario: Cambio de club por service_role
 - **WHEN** una Edge Function con `service_role` actualiza `club_id` de un socio

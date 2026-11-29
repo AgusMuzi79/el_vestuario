@@ -6,7 +6,7 @@
 
 ### Requirement: Prefijo de club en todos los objetos
 
-Todo objeto de los buckets `beneficios`, `comprobantes`, `fichajes`, `legales`, `noticias-imagenes`, `protocolos`, `socios-fotos`, `tenis-comprobantes` y `club-branding` MUST guardarse bajo `<club_id>/…` (salvo `legales/plataforma/…` para documentos del producto). App, web y Edge Functions MUST armar el path con el club resuelto.
+Todo objeto de los buckets `beneficios`, `comprobantes`, `fichajes`, `noticias-imagenes`, `socios-fotos`, `tenis-comprobantes` y `club-branding` MUST guardarse bajo `<club_id>/…`. El bucket `legales` MUST contener sólo `plataforma/…` (T&C de plataforma, escritura sólo super-admin). El bucket `protocolos` (módulo lesiones, fuera de alcance) MUST quedar cerrado por la condición de módulo. App, web y Edge Functions MUST armar el path con el club resuelto.
 
 #### Scenario: Foto de socio
 - **WHEN** un socio del club A sube su foto
@@ -30,7 +30,7 @@ Todo objeto de los buckets `beneficios`, `comprobantes`, `fichajes`, `legales`, 
 
 ### Requirement: Buckets sin políticas o con lectura abierta
 
-El bucket `fichajes` MUST tener políticas por club y rol (hoy no tiene ninguna). Las políticas `socios_fotos_select` y `protocolos_storage_select` MUST dejar de permitir la lectura a cualquier usuario autenticado: sólo al dueño, a su titular de grupo o tutor (menores a cargo) o al staff del mismo club.
+El bucket `fichajes` MUST tener políticas por club y rol (hoy no tiene ninguna). La política `socios_fotos_select` MUST dejar de permitir la lectura a cualquier usuario autenticado: sólo al dueño, a su titular de grupo o tutor (menores a cargo) o al staff del mismo club. `protocolos_storage_select` queda inaccesible mientras el módulo lesiones esté apagado.
 
 #### Scenario: Socio lee foto ajena
 - **WHEN** un socio del club A pide una URL firmada de la foto de otro socio del club A que no es su dependiente ni su menor a cargo
@@ -42,8 +42,8 @@ El bucket `fichajes` MUST tener políticas por club y rol (hoy no tiene ninguna)
 
 ### Requirement: Buckets públicos
 
-En los buckets públicos (`beneficios`, `legales`, `noticias-imagenes`, `club-branding`) la escritura MUST respetar el prefijo del club; la lectura por URL pública se acepta sin aislamiento, y el diseño MUST documentarlo.
+En los buckets públicos de club (`beneficios`, `noticias-imagenes`, `club-branding`) la escritura MUST respetar el prefijo del club (en `legales`, sólo super-admin); la lectura por URL pública se acepta sin aislamiento, y el diseño MUST documentarlo.
 
 #### Scenario: Escritura en bucket público ajeno
-- **WHEN** un usuario con rol `beneficios` del club A sube un logo a `beneficios/<club_B>/…`
+- **WHEN** el admin del club A sube un logo a `beneficios/<club_B>/…`
 - **THEN** la subida se rechaza
