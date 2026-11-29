@@ -84,6 +84,6 @@ Los datos del club de `CLUB_CONFIG` y los valores hardcodeados de `design.md` §
 - **WHEN** dos clubes tienen zonas horarias distintas y se calcula "hoy" para un recordatorio
 - **THEN** cada club usa su `clubs.zona_horaria`
 
-#### Scenario: Edad del tutor configurable
-- **WHEN** un club configura `club_parametros.edad_menor_tutor`
-- **THEN** los dependientes visibles para titular y tutor usan esa edad en lugar de 13
+#### Scenario: Edad de dependientes configurable
+- **WHEN** un club configura `club_parametros.edad_menor_a_cargo`
+- **THEN** los dependientes visibles para el titular del grupo familiar usan esa edad en lugar de 13

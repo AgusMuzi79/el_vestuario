@@ -139,11 +139,14 @@ Decisiones tomadas el 2026-11-28 (detalle en `design.md` §11.1):
 1. Identidad multi-club **B**: una identidad global por persona (`profiles` sin `club_id`) + `club_membresias`; club activo por sesión (`sesiones_club`), cambio de club sin re-login.
 2. Términos y condiciones **sólo de plataforma**.
 3. **Lesiones fuera de alcance** por ahora (módulo apagado para todos los clubes).
-4. **Roles base**: subcomisión, coordinador, entrenador, manager, secretaría, lector, socio (+ `tutor` y `admin` del club, asumidos). El resto (colaborador, porteria, canchero, buffet, pileta, beneficios, cliente gimnasio) queda como extra a futuro con valor agregado. **Un solo `lector`** con `puesto_id` (`puestos_acceso`): el puesto define modo de escaneo y servicio requerido.
+4. **Roles base**: subcomisión, coordinador, entrenador, manager, secretaría, lector, socio y `admin` del club. El resto (tutor, colaborador, porteria, canchero, buffet, pileta, beneficios, cliente gimnasio) queda como extra a futuro con valor agregado; los menores se ven desde la cuenta del titular (`cabecera_id`). **Un solo `lector`** con un puesto fijo por membresía (`club_membresias.puesto_id` → `puestos_acceso`), reasignable por el admin del club: el puesto define modo de escaneo y servicio requerido.
 5. **Autoregistro de socios**: change posterior. El padrón se carga por import CSV genérico.
 6. **URL**: un solo sitio `elvestuario.com/c/<slug>/…`; dominio propio del club = extra pago (`club_dominios`).
 
-Preguntas abiertas (`design.md` §11.2): confirmar `tutor` y `admin` como base; quién corrige nombre/DNI de la persona global; un puesto fijo por lector o elegible; push de todos los clubes o sólo del activo.
+7. **Datos globales de la persona** (nombre, DNI): sólo los corrige la persona o el soporte de plataforma, nunca el staff del club; el importador informa diferencias sin aplicarlas.
+8. **Push sólo del club activo en cada dispositivo** (`push_tokens.session_id` + `sesiones_club`, helper `tokens_push_club()`).
+
+Sin preguntas de producto abiertas: `design.md` §11.2 sólo lista chequeos técnicos para la implementación.
 
 Documentación:
 

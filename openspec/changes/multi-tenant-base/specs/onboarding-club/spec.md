@@ -12,6 +12,10 @@ El sistema SHALL tener super-admins en `plataforma_admins`, fuera de `profiles.r
 - **WHEN** un super-admin consulta con su sesión una tabla de negocio
 - **THEN** no ve filas de ningún club (la restrictiva no tiene excepción para él)
 
+#### Scenario: Corrección de datos de una persona por soporte
+- **WHEN** un super-admin corrige el nombre o el DNI de una persona con la acción `corregir-persona` de `plataforma-admin`
+- **THEN** el cambio queda en `plataforma_auditoria` con actor, persona y valores anterior y nuevo
+
 #### Scenario: Admin de club no se vuelve super-admin
 - **WHEN** un admin de club intenta darse privilegios de plataforma
 - **THEN** no hay rol de membresía que lo permita y `plataforma_admins` no tiene políticas de escritura
@@ -94,7 +98,7 @@ Un club con el extra `dominio_propio` MUST poder tener uno o más dominios en `c
 
 ### Requirement: Clubes demo
 
-El seed local MUST crear dos clubes (`demo` y `demo-b`) con datos ficticios, una persona con membresía en los dos y un tutor con un menor en cada uno, usados por la suite de aislamiento. Ningún club demo MUST contener datos reales.
+El seed local MUST crear dos clubes (`demo` y `demo-b`) con datos ficticios, una persona con membresía en los dos y un titular de grupo familiar con un dependiente menor en cada uno, usados por la suite de aislamiento. Ningún club demo MUST contener datos reales.
 
 #### Scenario: Reset local
 - **WHEN** se corre `supabase db reset`

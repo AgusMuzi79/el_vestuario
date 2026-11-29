@@ -34,7 +34,7 @@ Las políticas `USING (true)` de tablas con `club_id` MUST dar acceso sólo a fi
 
 ### Requirement: Perfiles globales visibles sólo dentro del club
 
-`profiles` (global, sin `club_id`) MUST tener una política RESTRICTIVE que deje ver a una persona sólo a ella misma o a usuarios del club activo en el que esa persona tiene o tuvo membresía. El staff MUST editar roles, divisiones, deporte, puesto y estado en `club_membresias`, no en `profiles`. `push_tokens` y `terminos_aceptaciones` MUST seguir el mismo criterio para las políticas de staff.
+`profiles` (global, sin `club_id`) MUST tener una política RESTRICTIVE que deje ver a una persona sólo a ella misma o a usuarios del club activo en el que esa persona tiene o tuvo membresía. El staff MUST editar roles, divisiones, deporte, puesto y estado en `club_membresias`, no en `profiles`; ninguna política de staff MUST permitir cambiar nombre o DNI de una persona (decisión 8). `push_tokens` y `terminos_aceptaciones` MUST seguir el mismo criterio para las políticas de staff.
 
 #### Scenario: Perfil de una persona de otro club
 - **WHEN** un admin del club A consulta el perfil de una persona que sólo es miembro del club B
@@ -46,7 +46,7 @@ Las políticas `USING (true)` de tablas con `club_id` MUST dar acceso sólo a fi
 
 ### Requirement: Helpers de rol del club activo
 
-`get_rol()`, `get_socio_id()`, `tiene_acceso_division()`, `tiene_acceso_deporte()`, `deportes_del_usuario()`, `tiene_rol_beneficios()`, `es_gestor_tenis()`, `tenis_perfil_gestor()`, `es_canchero()`, `tenis_perfil_staff()`, `tutor_menores_ids()`, `dependientes_menores_13_ids()` y `get_deporte_subcomision()` MUST resolver contra la membresía activa del llamador en el club activo de su sesión. Sin rol `canchero`, `es_canchero()` y `tenis_perfil_staff()` MUST reconocer al lector con puesto del módulo `tenis`.
+`get_rol()`, `get_socio_id()`, `tiene_acceso_division()`, `tiene_acceso_deporte()`, `deportes_del_usuario()`, `tiene_rol_beneficios()`, `es_gestor_tenis()`, `tenis_perfil_gestor()`, `es_canchero()`, `tenis_perfil_staff()`, `dependientes_menores_13_ids()` y `get_deporte_subcomision()` MUST resolver contra la membresía activa del llamador en el club activo de su sesión. Sin rol `canchero`, `es_canchero()` y `tenis_perfil_staff()` MUST reconocer al lector con puesto del módulo `tenis`. El helper del rol tutor es a futuro (rol extra, decisión 7): en la base devuelve vacío.
 
 #### Scenario: División de otro club
 - **WHEN** un entrenador del club A consulta `tiene_acceso_division` con una división del club B

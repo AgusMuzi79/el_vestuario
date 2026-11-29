@@ -7,11 +7,11 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 - **T** = hoy es `USING (true)` (o equivalente): con R deja de ver otros clubes; sigue abierta sólo dentro del club.
 - **P** = tabla o documento de plataforma (sin `club_id`): hoy sólo los términos y condiciones (`terminos_versiones`, bucket `legales/plataforma/…`); la escritura pasa a `es_superadmin()` (decisión 2, `design.md` §1.2).
 - **S** = Storage: restrictiva por bucket con `(storage.foldername(name))[1] = (select get_club_id())::text`; los chequeos de carpeta existentes se desplazan a `foldername[2]`.
-- **G** = tabla global por persona (identidad B, `design.md` §5): `profiles`, `push_tokens`, `terminos_aceptaciones`. No lleva `club_id` ni restrictiva de club; lo propio de la persona sigue igual y lo que ve el staff queda acotado a personas con membresía en el club activo (`es_miembro_del_club_activo()`). Las políticas de escritura de staff sobre `profiles` se reemplazan por políticas sobre `club_membresias`.
+- **G** = tabla global por persona (identidad B, `design.md` §5): `profiles`, `push_tokens`, `terminos_aceptaciones`. No lleva `club_id` ni restrictiva de club; lo propio de la persona sigue igual y lo que ve el staff queda acotado a personas con membresía en el club activo (`es_miembro_del_club_activo()`). Las políticas de escritura de staff sobre `profiles` se reemplazan por políticas sobre `club_membresias`. Nombre y DNI de la persona los corrige sólo ella misma o soporte de plataforma (decisión 8). Los tokens de `push_tokens` guardan el `session_id` del dispositivo y reciben sólo pushes del club activo de esa sesión (decisión 10).
 - **F** = fuera de alcance (módulo lesiones no incluido todavía, decisión 3): `lesiones`, `protocolos`, `protocolos_lesion`, `protocolo_pasos`, `protocolo_alertas`, `grtp_etapas` y el bucket `protocolos`. El texto de la política no cambia y la tabla no recibe `club_id` en este cambio; para que no se filtren datos entre clubes, la tabla y el bucket quedan cerrados por la restrictiva de módulo (`club_tiene_modulo('lesiones')`, siempre falso con `modulos.disponible = false`). Antes de habilitar el módulo hace falta otro cambio que les agregue `club_id`.
-- **X** = la política sólo aplica a un rol extra que no forma parte del producto base (`colaborador`, `buffet`, `beneficios`; decisión 4, `design.md` §4.5). Se conserva sin efecto (el CHECK de roles base no permite esos roles) hasta que el extra que reintroduce el rol la reactive.
+- **X** = la política sólo aplica a un rol extra que no forma parte del producto base (`colaborador`, `buffet`, `beneficios` por la decisión 4; `tutor` por la decisión 7, `design.md` §4.5). Se conserva sin efecto (el CHECK de roles base no permite esos roles) hasta que el extra que reintroduce el rol la reactive.
 
-> **Decisiones del 2026-11-28** (`design.md` §11). Las acciones de este anexo reflejan: identidad B (mecanismo G), términos sólo de plataforma (P), lesiones fuera de alcance (F) y roles base (X; `porteria` sale de las listas de rol y lo cubre `lector` con puesto). Cobertura: 242 políticas de `public` quedan cubiertas por R; 22 son G; 2 son P (`terminos_versiones`); 25 son F; las 30 de Storage son S (3 de ellas F y 2 S + P). Las 321 siguen listadas una por una.
+> **Decisiones del 2026-11-28** (`design.md` §11.1). Las acciones de este anexo reflejan: identidad B (mecanismo G), términos sólo de plataforma (P), lesiones fuera de alcance (F), roles base (X; `porteria` sale de las listas de rol y lo cubre `lector` con puesto), `tutor` fuera de la base (X, decisión 7), corrección de nombre y DNI sólo por la persona o soporte (decisión 8) y push sólo del club activo de cada dispositivo (decisión 10). X marca 32 políticas: 20 de `colaborador`/`buffet`/`beneficios` y 12 del rol `tutor`. Cobertura: 242 políticas de `public` quedan cubiertas por R; 22 son G; 2 son P (`terminos_versiones`); 25 son F; las 30 de Storage son S (3 de ellas F y 2 S + P). Las 321 siguen listadas una por una.
 
 ## Resumen por tabla
 
@@ -107,7 +107,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 17 | `beneficios_insert_rol_beneficios` | INSERT | `tiene_rol_beneficios` | WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 18 | `beneficios_select_admin` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 19 | `beneficios_select_rol_beneficios` | SELECT | `tiene_rol_beneficios` | USING `club_id = get_club_id()` | R + H + X |
-| 20 | `beneficios_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 20 | `beneficios_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()`; `tutor` sale de la lista (rol extra a futuro, decisión 7) | R + H |
 | 21 | `beneficios_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 22 | `beneficios_update_rol_beneficios` | UPDATE | `tiene_rol_beneficios` | USING y WITH CHECK `club_id = get_club_id()` | R + H + X |
 
@@ -146,7 +146,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 39 | `comprobantes_deuda_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
+| 39 | `comprobantes_deuda_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 40 | `secretaria_admin_all_comprobantes` | ALL | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 41 | `socio_select_own_comprobantes` | SELECT | — | USING `club_id = get_club_id()` | R |
 
@@ -157,7 +157,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 42 | `cuotas_insert_staff` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 43 | `cuotas_select_own` | SELECT | `get_rol`, `get_socio_id` | USING `club_id = get_club_id()` | R + H |
 | 44 | `cuotas_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 45 | `cuotas_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
+| 45 | `cuotas_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 46 | `cuotas_update_own_comprobante` | UPDATE | `get_socio_id` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 47 | `cuotas_update_staff` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
@@ -224,7 +224,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 84 | `eventos_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
 | 85 | `eventos_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 86 | `eventos_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
-| 87 | `eventos_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 87 | `eventos_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 88 | `eventos_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 89 | `eventos_update_coordinador_subcomision` | UPDATE | `get_rol`, `tiene_acceso_deporte`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
@@ -425,7 +425,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 185 | `noticias_select_cuerpo_tecnico` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 186 | `noticias_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 187 | `noticias_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 188 | `noticias_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 188 | `noticias_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 189 | `noticias_update_buffet_own` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H + X |
 | 190 | `noticias_update_staff` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
@@ -463,7 +463,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 208 | `pagos_socios_insert_staff` | INSERT | `get_rol` | WITH CHECK `club_id = get_club_id()` | R + H |
 | 209 | `pagos_socios_select_own` | SELECT | `get_rol`, `get_socio_id` | USING `club_id = get_club_id()` | R + H |
 | 210 | `pagos_socios_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
-| 211 | `pagos_socios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
+| 211 | `pagos_socios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 212 | `pagos_socios_update_staff` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
 ### `pedidos`
@@ -491,10 +491,10 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 226 | `profiles_select_secretaria` | SELECT | `get_rol` | restrictiva `profiles_visibles_en_club`; rol de la membresía activa; `porteria` sale de la lista (rol extra; el lector escanea vía `socios-qr`) | G + H |
 | 227 | `profiles_select_subcomision` | SELECT | `get_rol` | restrictiva `profiles_visibles_en_club`; rol de la membresía activa | G + H |
 | 228 | `profiles_select_titular_de_menor13` | SELECT | `dependientes_menores_13_ids` | restrictiva `profiles_visibles_en_club`; `dependientes_menores_13_ids()` del club activo | G + H |
-| 229 | `profiles_select_tutor_de_menor` | SELECT | `get_rol`, `tutor_menores_ids` | restrictiva `profiles_visibles_en_club`; `tutor_menores_ids()` del club activo | G + H |
-| 230 | `profiles_update_admin` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global | G |
-| 231 | `profiles_update_own` | UPDATE | — | sin cambio de club: la persona edita sus datos personales; `rol`/`roles`/`divisiones`/`deporte` ya no están en `profiles` | G |
-| 232 | `profiles_update_subcomision` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global | G |
+| 229 | `profiles_select_tutor_de_menor` | SELECT | `get_rol`, `tutor_menores_ids` | restrictiva `profiles_visibles_en_club`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base (`tutor_menores_ids()` devuelve vacío) | G + H + X |
+| 230 | `profiles_update_admin` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global; nombre y DNI de la persona no los corrige el club: sólo la persona o soporte de plataforma (decisión 8) | G |
+| 231 | `profiles_update_own` | UPDATE | — | sin cambio de club: la persona edita sus datos personales, incluidos nombre y DNI (decisión 8: además de ella, sólo soporte de plataforma por `plataforma-admin`); `rol`/`roles`/`divisiones`/`deporte` ya no están en `profiles` | G |
+| 232 | `profiles_update_subcomision` | UPDATE | `get_rol` | reemplazada: el staff edita la membresía (`club_membresias`: rol, roles, divisiones, deporte, `puesto_id`, `activa`), no el perfil global; nombre y DNI de la persona no los corrige el club: sólo la persona o soporte de plataforma (decisión 8) | G |
 
 ### `protocolo_alertas`
 
@@ -534,13 +534,13 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
 | 246 | `push_tokens_delete_admin` | DELETE | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
-| 247 | `push_tokens_delete_own` | DELETE | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 247 | `push_tokens_delete_own` | DELETE | — | por persona y dispositivo (global, sin `club_id`): sin cambio de texto; el token guarda el `session_id` del dispositivo y sólo recibe pushes del club activo de esa sesión (`sesiones_club`, decisión 10) | G |
 | 248 | `push_tokens_insert_admin` | INSERT | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
-| 249 | `push_tokens_insert_own` | INSERT | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 249 | `push_tokens_insert_own` | INSERT | — | por persona y dispositivo (global, sin `club_id`): sin cambio de texto; el token guarda el `session_id` del dispositivo y sólo recibe pushes del club activo de esa sesión (`sesiones_club`, decisión 10) | G |
 | 250 | `push_tokens_select_admin` | SELECT | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
-| 251 | `push_tokens_select_own` | SELECT | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 251 | `push_tokens_select_own` | SELECT | — | por persona y dispositivo (global, sin `club_id`): sin cambio de texto; el token guarda el `session_id` del dispositivo y sólo recibe pushes del club activo de esa sesión (`sesiones_club`, decisión 10) | G |
 | 252 | `push_tokens_update_admin` | UPDATE | `get_rol` | acotada a personas con membresía en el club activo (`es_miembro_del_club_activo(usuario_id)`); rol de la membresía activa | G + H |
-| 253 | `push_tokens_update_own` | UPDATE | — | por persona (global): sin cambio; cada push lleva `club_id` | G |
+| 253 | `push_tokens_update_own` | UPDATE | — | por persona y dispositivo (global, sin `club_id`): sin cambio de texto; el token guarda el `session_id` del dispositivo y sólo recibe pushes del club activo de esa sesión (`sesiones_club`, decisión 10) | G |
 
 ### `reconciliaciones_socios`
 
@@ -566,7 +566,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 261 | `resultados_select_division` | SELECT | `get_rol`, `tiene_acceso_division` | USING `club_id = get_club_id()` | R + H |
 | 262 | `resultados_select_socio` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 263 | `resultados_select_subcomision` | SELECT | `get_rol`, `tiene_acceso_deporte` | USING `club_id = get_club_id()` | R + H |
-| 264 | `resultados_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 264 | `resultados_select_tutor` | SELECT | `get_rol` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 265 | `resultados_update_admin` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 266 | `resultados_update_entrenador` | UPDATE | `get_rol`, `tiene_acceso_division` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 267 | `resultados_update_subcomision` | UPDATE | `get_rol`, `tiene_acceso_deporte` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
@@ -584,7 +584,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 |---|---|---|---|---|---|
 | 270 | `secretaria_gestiona_socio_servicios` | ALL | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 | 271 | `socio_lee_propios_servicios` | SELECT | `get_rol`, `get_socio_id` | USING `club_id = get_club_id()` | R + H |
-| 272 | `socio_servicios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
+| 272 | `socio_servicios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 
 ### `socios`
 
@@ -595,7 +595,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 275 | `socios_select_own` | SELECT | — | USING `club_id = get_club_id()` | R |
 | 276 | `socios_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
 | 277 | `socios_select_titular_de_menor13` | SELECT | `dependientes_menores_13_ids` | USING `club_id = get_club_id()` | R + H |
-| 278 | `socios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()` | R + H |
+| 278 | `socios_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 | 279 | `socios_update_own_foto` | UPDATE | — | USING y WITH CHECK `club_id = get_club_id()` | R |
 | 280 | `socios_update_staff` | UPDATE | `get_rol` | USING y WITH CHECK `club_id = get_club_id()` | R + H |
 
@@ -627,8 +627,8 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 
 | # | Política | Cmd | Helpers | Acción multi-tenant | Mecanismo |
 |---|---|---|---|---|---|
-| 290 | `tutores_menores_select_own` | SELECT | — | USING `club_id = get_club_id()` | R |
-| 291 | `tutores_menores_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()` | R + H |
+| 290 | `tutores_menores_select_own` | SELECT | — | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + X |
+| 291 | `tutores_menores_select_staff` | SELECT | `get_rol` | USING `club_id = get_club_id()`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | R + H + X |
 
 ## A.2 `storage.objects` (por bucket)
 
@@ -653,7 +653,7 @@ Generado a partir de `inventario.md` §2.1 y §2.2 (mismo orden y mismos nombres
 | 301 | `comprobantes_insert_own` | INSERT | `get_rol`, `get_socio_id` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
 | 302 | `comprobantes_select_own` | SELECT | `get_rol`, `get_socio_id` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
 | 303 | `comprobantes_select_staff` | SELECT | `get_rol` | prefijo `<club_id>/`: agregar `(storage.foldername(name))[1] = get_club_id()::text` | S + H |
-| 304 | `comprobantes_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
+| 304 | `comprobantes_select_tutor` | SELECT | `get_rol`, `tutor_menores_ids` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]`; sólo aplica al rol extra `tutor` (a futuro, decisión 7): sin efecto en la base | S + H + X |
 | 305 | `comprobantes_update_own` | UPDATE | `get_rol`, `get_socio_id` | prefijo `<club_id>/`: `foldername[1] = get_club_id()` y desplazar el chequeo actual a `foldername[2]` | S + H |
 
 ### Bucket `legales`

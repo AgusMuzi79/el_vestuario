@@ -18,7 +18,7 @@ Todo objeto de los buckets `beneficios`, `comprobantes`, `fichajes`, `noticias-i
 
 ### Requirement: Restrictiva por prefijo en storage.objects
 
-`storage.objects` MUST tener una política RESTRICTIVE que, para los buckets del producto, exija `(storage.foldername(name))[1] = (select get_club_id())::text` en lectura y escritura. Los chequeos de carpeta existentes (socio, tutor, autor de buffet) MUST pasar a `foldername[2]`.
+`storage.objects` MUST tener una política RESTRICTIVE que, para los buckets del producto, exija `(storage.foldername(name))[1] = (select get_club_id())::text` en lectura y escritura. Los chequeos de carpeta existentes (socio, autor) MUST pasar a `foldername[2]`.
 
 #### Scenario: Leer objeto de otro club
 - **WHEN** un usuario del club A lista o firma un objeto bajo `<club_B>/…` en un bucket privado
@@ -30,10 +30,10 @@ Todo objeto de los buckets `beneficios`, `comprobantes`, `fichajes`, `noticias-i
 
 ### Requirement: Buckets sin políticas o con lectura abierta
 
-El bucket `fichajes` MUST tener políticas por club y rol (hoy no tiene ninguna). La política `socios_fotos_select` MUST dejar de permitir la lectura a cualquier usuario autenticado: sólo al dueño, a su titular de grupo o tutor (menores a cargo) o al staff del mismo club. `protocolos_storage_select` queda inaccesible mientras el módulo lesiones esté apagado.
+El bucket `fichajes` MUST tener políticas por club y rol (hoy no tiene ninguna). La política `socios_fotos_select` MUST dejar de permitir la lectura a cualquier usuario autenticado: sólo al dueño, al titular de su grupo familiar (menores a cargo) o al staff del mismo club. `protocolos_storage_select` queda inaccesible mientras el módulo lesiones esté apagado.
 
 #### Scenario: Socio lee foto ajena
-- **WHEN** un socio del club A pide una URL firmada de la foto de otro socio del club A que no es su dependiente ni su menor a cargo
+- **WHEN** un socio del club A pide una URL firmada de la foto de otro socio del club A que no es su dependiente menor a cargo
 - **THEN** la política la rechaza
 
 #### Scenario: Manager sube documento de fichaje

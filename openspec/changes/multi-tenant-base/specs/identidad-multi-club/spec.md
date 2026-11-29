@@ -1,6 +1,6 @@
 # Delta spec: identidad-multi-club
 
-> Capability nueva del cambio `multi-tenant-base`. **Decisión: alternativa B** (identidad global + membresías por club, 2026-11-28). Diseño en `../../design.md` §2.1, §2.2 y §5.
+> Capability nueva del cambio `multi-tenant-base`. **Decisión: alternativa B** (identidad global + membresías por club, 2026-11-28). Diseño en `../../design.md` §2.1, §2.2 y §5. Incluye las decisiones 7 a 10 (`design.md` §11.1).
 
 ## ADDED Requirements
 
@@ -42,7 +42,7 @@ Desactivar una membresía o un club MUST cortar el acceso a ese club en la sente
 
 ### Requirement: Cada club aislado para una persona en varios clubes
 
-El rol, las divisiones, el deporte, el carnet (secreto TOTP) y los vínculos de tutor MUST valer sólo dentro del club al que pertenecen, y el staff de un club MUST ver de una persona sólo lo que corresponde a su club, sin poder saber en qué otros clubes está.
+El rol, las divisiones, el deporte, el carnet (secreto TOTP) y el grupo familiar (titular y dependientes) MUST valer sólo dentro del club al que pertenecen, y el staff de un club MUST ver de una persona sólo lo que corresponde a su club, sin poder saber en qué otros clubes está.
 
 #### Scenario: Entrenador en A, socio en B
 - **WHEN** una persona es entrenador en el club A y socia en el club B
@@ -88,25 +88,51 @@ Los mails sintéticos MUST tener la forma `u-<uuid>@<dominio de plataforma>`, un
 - **WHEN** el club B importa un padrón con un DNI que ya es socio del club A
 - **THEN** se crean la membresía `socio` y el socio en B, la persona conserva su contraseña y su mail, y el reporte de B no menciona al club A
 
-### Requirement: Tutor en dos clubes
+#### Scenario: Importación con un nombre distinto al de la persona
+- **WHEN** el club B importa una fila cuyo DNI ya es una persona y cuyo nombre no coincide con el de esa persona
+- **THEN** el nombre de la persona no cambia y la fila figura en el reporte como dato distinto, sin revelar otros clubes
 
-Un tutor MUST ser una persona global con membresía `tutor` en cada club donde tiene menores, y `tutor_menores_ids()` MUST devolver sólo los menores del club activo.
+### Requirement: Datos globales de la persona
 
-#### Scenario: Tutor con menores en dos clubes
-- **WHEN** un tutor tiene un menor en el club A y otro en el club B
-- **THEN** con cada club activo ve sólo al menor de ese club
+El nombre y el DNI de una persona (`profiles`) MUST poder corregirlos sólo la propia persona o soporte de plataforma (super-admin, por `plataforma-admin`, con registro en `plataforma_auditoria`). El staff de un club (secretaría, `admin`, subcomisión) MUST NOT poder modificarlos, ni por RLS ni por Edge Functions de club (`admin-socios`, `admin-usuarios`, `importar-socios`); el club MUST editar sólo la membresía y los campos del socio en su club.
 
-#### Scenario: Registro de tutor ya registrado
-- **WHEN** una persona que ya es tutora en A se registra como tutora de un menor de B desde la URL de B
-- **THEN** se le pide iniciar sesión con su cuenta y se le agrega la membresía `tutor` en B, sin crear credenciales nuevas
+#### Scenario: Secretaría intenta corregir un nombre
+- **WHEN** secretaría del club A intenta cambiar el nombre o el DNI de un socio de A que es una persona registrada
+- **THEN** la base y `admin-socios` lo rechazan, y el dato sigue igual en todos los clubes de la persona
 
-### Requirement: Push ruteado por club
+#### Scenario: La persona corrige su nombre
+- **WHEN** una persona con membresías en A y B corrige su nombre desde Mi perfil
+- **THEN** el cambio se ve en A y en B
 
-Los tokens de push MUST ser por persona y dispositivo; cada push MUST llevar el `club_id` del club que lo origina y MUST enviarse sólo a personas con membresía activa en ese club. Al abrir un push de otro club, la app MUST cambiar a ese club antes de mostrar el contenido.
+#### Scenario: Soporte corrige un DNI
+- **WHEN** soporte de plataforma corrige el DNI de una persona a pedido
+- **THEN** el cambio se aplica sólo si el DNI nuevo no existe y queda registrado en `plataforma_auditoria`
 
-#### Scenario: Push de otro club
-- **WHEN** llega un push del club B mientras el club activo es A
-- **THEN** al tocarlo la app cambia al club B y después muestra el contenido
+### Requirement: Menores sin rol extra
+
+En el producto base la cuenta de un menor MUST manejarse como una cuenta de socio normal. El titular del grupo familiar (`socios.cabecera_id`) MUST ver a sus dependientes menores sólo dentro del club activo, con la edad de `club_parametros.edad_menor_a_cargo`.
+
+#### Scenario: Titular con dependientes en dos clubes
+- **WHEN** una persona es titular de un grupo familiar con un dependiente menor en el club A y otro en el club B
+- **THEN** con cada club activo ve sólo al dependiente de ese club
+
+> **A futuro (rol extra, `design.md` §4.5, decisión 7):** el rol `tutor` (adulto no socio vinculado a menores, con autoregistro por `registro-tutor`) no forma parte de la base. Cuando vuelva como extra, sus escenarios serán "tutor con menores en dos clubes" (ve sólo al menor del club activo) y "tutor ya registrado en otro club" (inicia sesión con su cuenta y recibe la membresía del extra, sin credenciales nuevas).
+
+### Requirement: Push sólo del club activo en cada dispositivo
+
+Los tokens de push MUST ser por persona y dispositivo y MUST guardar el `session_id` de la sesión que los registró; el club activo de un token MUST ser el de esa sesión en `sesiones_club`. Cada push MUST llevar el `club_id` del club que lo origina y MUST entregarse sólo a tokens cuya sesión tiene ese club activo y cuya persona tiene membresía activa en él (`tokens_push_club()`). Un aviso de un club que no es el activo en un dispositivo MUST NOT entregarse como push a ese dispositivo; su contenido sigue visible en las secciones de ese club al cambiar a él.
+
+#### Scenario: Persona en dos clubes recibe push sólo del club activo en ese dispositivo
+- **WHEN** una persona tiene el teléfono con el club A activo y la tablet con el club B activo, y el club B publica una noticia
+- **THEN** el push llega sólo a la tablet; el teléfono no lo recibe, y la noticia se ve en el teléfono al cambiar a B
+
+#### Scenario: Cambio de club en el dispositivo
+- **WHEN** la persona cambia su teléfono del club A al club B
+- **THEN** a partir de ese momento el teléfono recibe los pushes de B y deja de recibir los de A, sin volver a registrar el token
+
+#### Scenario: Sesión cerrada
+- **WHEN** una persona cierra sesión en un dispositivo
+- **THEN** ese dispositivo no recibe pushes de ninguno de sus clubes
 
 #### Scenario: Push tras la baja
 - **WHEN** una persona tiene la membresía de B desactivada y B envía una noticia

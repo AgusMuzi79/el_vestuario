@@ -34,7 +34,7 @@ Los módulos MUST exigirse en la base y en las Edge Functions, no sólo en la UI
 
 ### Requirement: Roles del producto base
 
-Las membresías MUST admitir sólo los roles base: `socio`, `tutor`, `admin` (del club), `secretaria`, `subcomision`, `coordinador`, `entrenador`, `manager` y `lector` (`tutor` y `admin` asumidos, a confirmar por el usuario). La asignación de roles MUST rechazar además los roles cuyo plan o módulo el club no tiene: `secretaria` requiere `secretaria` (plan Gestión); `subcomision`, `coordinador`, `entrenador` y `manager` requieren `cuerpo_tecnico` (Club completo); `lector` requiere el extra `control_acceso`. Los roles actuales `colaborador`, `porteria`, `canchero`, `buffet`, `pileta`, `beneficios` y `cliente_gimnasio` MUST NOT poder asignarse en la base (son extras futuros).
+Las membresías MUST admitir sólo los roles base: `socio`, `admin` (del club), `secretaria`, `subcomision`, `coordinador`, `entrenador`, `manager` y `lector` (decisión 7, `design.md` §11.1). La asignación de roles MUST rechazar además los roles cuyo plan o módulo el club no tiene: `secretaria` requiere `secretaria` (plan Gestión); `subcomision`, `coordinador`, `entrenador` y `manager` requieren `cuerpo_tecnico` (Club completo); `lector` requiere el extra `control_acceso`. Los roles actuales `colaborador`, `porteria`, `canchero`, `buffet`, `pileta`, `beneficios` y `cliente_gimnasio` MUST NOT poder asignarse en la base (son extras futuros). El rol de adulto a cargo de menores también es un extra a futuro, no base (decisión 7).
 
 #### Scenario: Rol sin módulo
 - **WHEN** una subcomisión intenta asignar `entrenador` en un club con plan `gestion`
@@ -50,7 +50,7 @@ Las membresías MUST admitir sólo los roles base: `socio`, `tutor`, `admin` (de
 
 ### Requirement: Lector atado a un puesto de acceso
 
-Cada club MUST poder definir puestos de acceso (`puestos_acceso`: nombre, modo `autoservicio` con cámara frontal o `atendido` con cámara trasera, servicio requerido opcional, módulo opcional, activo). Toda membresía con rol `lector` MUST tener un `puesto_id` de un puesto del mismo club. `socios-qr` MUST validar cada carnet con la regla del puesto (socio del club, activo y con el servicio requerido si el puesto lo pide) y MUST registrar el acceso con `puesto_id`.
+Cada club MUST poder definir puestos de acceso (`puestos_acceso`: nombre, modo `autoservicio` con cámara frontal o `atendido` con cámara trasera, servicio requerido opcional, módulo opcional, activo). Toda membresía con rol `lector` MUST tener un único `puesto_id` fijo de un puesto del mismo club, que el `admin` del club MUST poder reasignar desde el panel web (decisión 9); el lector MUST NOT elegir el puesto al iniciar sesión en este cambio (extensión a futuro). `socios-qr` MUST validar cada carnet con la regla del puesto (socio del club, activo y con el servicio requerido si el puesto lo pide) y MUST registrar el acceso con `puesto_id`.
 
 #### Scenario: Puesto con servicio requerido
 - **WHEN** un lector de un puesto que requiere el servicio Pileta escanea el carnet de un socio sin ese servicio
@@ -59,6 +59,10 @@ Cada club MUST poder definir puestos de acceso (`puestos_acceso`: nombre, modo `
 #### Scenario: Modo de cámara del puesto
 - **WHEN** un lector de un puesto `autoservicio` abre el escáner
 - **THEN** la app usa la cámara frontal
+
+#### Scenario: Admin reasigna el puesto
+- **WHEN** el admin del club cambia el puesto de una membresía `lector` desde el panel web
+- **THEN** el próximo escaneo de ese lector usa el modo de cámara y la regla del puesto nuevo
 
 #### Scenario: Puesto de otro club
 - **WHEN** se intenta asignar a una membresía `lector` del club A un puesto del club B
